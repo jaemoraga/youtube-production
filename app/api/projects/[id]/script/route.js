@@ -95,11 +95,9 @@ export async function POST(request, { params }) {
           }).catch(() => {});
           break;
         }
-        case 'reply': {
-          script = await S.replyToComment(p, who, a.id, a.text);
-          await toClient(`Reply on your script comment: ${p.name}`, `We've replied to one of your comments on the script for ${p.name}:\n\n"${String(a.text).trim()}"`);
-          break;
-        }
+        // Both wait with the draft; the client hears nothing until the editor approves and sends revisions.
+        case 'reply': script = await S.replyToComment(p, who, a.id, a.text); break;
+        case 'compromise': script = await S.applyCompromise(p, who, a.id, { text: a.text, reply: a.reply }); break;
         default: return Response.json({ error: 'Unknown action' }, { status: 400 });
       }
     } else {
