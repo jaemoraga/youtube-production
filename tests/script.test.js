@@ -409,7 +409,8 @@ test('the client sees nothing until an admin approves', async () => {
   const c = S.forClient(script);
   assert.equal(c.text, S.clientText(SCRIPT_V1), 'the shared version, without demo timestamps');
   assert.doesNotMatch(c.text, /🕒/);
-  assert.deepEqual(Object.keys(c).sort(), ['approvedAt', 'comments', 'product', 'sharedAt', 'submittedAt', 'text', 'version']);
+  assert.deepEqual(Object.keys(c).sort(), ['approvedAt', 'comments', 'previousText', 'previousVersion', 'product', 'sharedAt', 'submittedAt', 'text', 'version']);
+  assert.equal(c.previousText, null, 'nothing to compare on the first release');
 });
 
 test('an admin edit is a new version the client does not see until it is shared', async () => {
@@ -419,6 +420,8 @@ test('an admin edit is a new version the client does not see until it is shared'
   const again = await S.share(project, admin);
   assert.equal(again.first, false);
   assert.equal(S.forClient(again.script).version, 2);
+  assert.equal(S.forClient(again.script).previousVersion, 1, 'the client can see what changed since version 1');
+  assert.doesNotMatch(S.forClient(again.script).previousText, /🕒/);
 });
 
 test('implement revisions: everything is drafted or held, and nothing reaches the client until an admin approves', async () => {
@@ -435,7 +438,7 @@ test('implement revisions: everything is drafted or held, and nothing reaches th
     sent = prompt;
     return `===SCRIPT START===\n${v3}\n===SCRIPT END===\n===DECISIONS START===\n${JSON.stringify([
       { id: c1.id, category: 'A', change: 'Updated the price.', reply: 'Updated to 119 euros a month.' },
-      { id: c2.id, category: 'B', recommendation: 'Keep it: reviewers raise it repeatedly.', proposed_reply: 'We kept this because it reflects verified reviews.' },
+      { id: c2.id, category: 'B', recommendation: 'Keep it: reviewers raise it repeatedly.', proposed_reply: 'We kept this because it reflects verified reviews.', compromise_from: 'NOT IN THE SCRIPT', compromise_to: 'x' },
     ])}\n===DECISIONS END===`;
   };
   const r = await S.implementRevisions(project);
@@ -446,6 +449,8 @@ test('implement revisions: everything is drafted or held, and nothing reaches th
   assert.equal(r.script.versions.length, 3);
   assert.equal(r.script.comments[0].status, 'drafted');
   assert.equal(r.script.comments[1].status, 'needs-decision');
+  assert.equal(r.script.comments[0].draftReply, 'Done.', 'an implemented request is answered "Done."');
+  assert.match(sent, /compromise_from/);
 
   // The client still sees the old version, with no reply and no hint of our notes.
   let seen = S.forClient(r.script);
@@ -467,14 +472,47 @@ test('implement revisions: everything is drafted or held, and nothing reaches th
   assert.deepEqual([seen.comments[1].status, seen.comments[1].reply], ['open', null], 'the held request still reads as waiting');
   await assert.rejects(S.editDraftReply(project, c1.id, 'too late'), /already been sent/);
 
-  const s = await S.replyToComment(project, admin, c2.id, 'We kept this because it reflects verified reviews.');
+  // The compromise pointed at a paragraph that is not in the script: it is refused, nothing changes.
+  await assert.rejects(S.applyCompromise(project, admin, c2.id, { text: 'x', reply: 'y' }), /has changed/);
+  let s = await S.replyToComment(project, admin, c2.id, 'We kept this because it reflects verified reviews.');
+  assert.deepEqual([S.forClient(s).comments[1].status, S.forClient(s).comments[1].reply], ['open', null], 'the answer waits for approval');
+  assert.equal(s.versions.length, 3, 'replying does not change the script');
+  s = (await S.share(project, admin)).script;
   assert.equal(S.forClient(s).comments[1].status, 'declined');
   assert.equal(S.forClient(s).comments[1].reply, 'We kept this because it reflects verified reviews.');
-  assert.equal(s.versions.length, 3, 'replying does not change the script');
 
   const done = await S.clientApprove(project, client);
   assert.equal(S.forClient(done).approvedAt !== null, true);
   await assert.rejects(S.addComment(project, client, { para: 0, text: 'late' }), /already approved/);
+  ai.reply = null;
+});
+
+test('our way: a held request is worked in as the editor rewrote it, and answered when the revisions go out', async () => {
+  const p4 = { ...project, id: 'p4p4p4p4' };
+  await S.startScript(p4, { who: admin });
+  for (let i = 0; i < 12; i++) await S.runNextStep(p4);
+  await S.share(p4, admin);
+  await S.addComment(p4, client, { para: 13, text: 'Say we are the best-priced platform on the market.' });
+  const [c] = (await S.getScript(p4.id)).comments;
+  const v1 = (await S.getScript(p4.id)).versions[0].text;
+  const para = 'Pricing starts at 99 euros a month.';
+  assert.ok(v1.includes(para));
+  ai.reply = () => `===SCRIPT START===\n${v1}\n===SCRIPT END===\n===DECISIONS START===\n${JSON.stringify([
+    { id: c.id, category: 'B', recommendation: 'Unverified claim.', compromise_from: para, compromise_to: 'Pricing starts at 99 euros a month, which reviewers describe as good value.', proposed_reply: 'We added what reviewers say about value. We cannot call it the best price on the market without a verified comparison.' },
+  ])}\n===DECISIONS END===`;
+  let r = await S.implementRevisions(p4);
+  assert.deepEqual([r.held, r.changed], [1, false], 'nothing held is put into the script');
+  assert.deepEqual(r.script.comments[0].compromise, { from: para, to: 'Pricing starts at 99 euros a month, which reviewers describe as good value.' });
+  const edited = 'Pricing starts at 99 euros a month, which several reviewers describe as good value.';
+  const s = await S.applyCompromise(p4, admin, c.id, { text: edited, reply: 'We added what reviewers say about value.' });
+  assert.equal(s.versions.length, 2);
+  assert.match(s.versions[1].text, /several reviewers describe as good value/);
+  assert.equal(S.forClient(s).version, 1, 'the client still sees the old version');
+  assert.equal(S.forClient(s).comments[0].reply, null);
+  const out = (await S.share(p4, admin)).script;
+  const seen = S.forClient(out);
+  assert.deepEqual([seen.version, seen.comments[0].status, seen.comments[0].reply], [2, 'implemented', 'We added what reviewers say about value.']);
+  assert.equal(seen.previousVersion, 1);
   ai.reply = null;
 });
 

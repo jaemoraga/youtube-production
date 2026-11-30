@@ -2,6 +2,7 @@
 // The script screen. role="admin": generate, read, edit, approve for the client, implement revisions.
 // role="client": read the approved script, comment on any paragraph, send feedback or approve.
 import { useEffect, useRef, useState } from 'react';
+import { diffStats, wordDiff } from '@/lib/diff.js';
 import { windowOpen } from '@/lib/stages.js';
 import { ShotClock } from './Production.js';
 import { api, download, useToast } from './ui.js';
@@ -237,6 +238,8 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
 
           <Quality script={script} v={v} />
 
+          <Versions script={script} />
+
           <section className="card pad">
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <div className="step-title">Script <span className="muted" style={{ fontWeight: 400 }}>· version {v.n} · {v.source === 'generated' ? 'as written' : v.source === 'imported' ? 'imported' : v.source === 'revision' ? 'after client revisions' : 'edited by you'} · {(script.analysis?.words ?? v.text.split(/\s+/).length).toLocaleString('en-US')} spoken words</span></div>
@@ -292,7 +295,7 @@ function Drafted({ c, busy, run }) {
     <div className="decision">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <b>{c.by?.name || 'Client'}</b>
-        <span className="pill st-approved">Worked into the draft</span>
+        <span className="pill st-approved">{c.decision === 'declined' ? 'Answered, script unchanged' : c.decision === 'our-way' ? 'Worked in our way' : 'Worked into the draft'}</span>
       </div>
       {(c.quote || c.paraText) && <blockquote>{c.quote || c.paraText}</blockquote>}
       <div className="msg-text">{c.text}</div>
@@ -357,6 +360,7 @@ function Quality({ script, v }) {
 
 function Decision({ c, busy, run }) {
   const [reply, setReply] = useState(c.proposedReply || '');
+  const [ours, setOurs] = useState(c.compromise?.to || '');
   return (
     <div className="decision">
       <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -366,13 +370,58 @@ function Decision({ c, busy, run }) {
       {(c.quote || c.paraText) && <blockquote>{c.quote || c.paraText}</blockquote>}
       <div className="msg-text">{c.text}</div>
       <div className="decision-rec"><b>Recommendation.</b> {c.recommendation}</div>
-      <label className="small muted">Reply to the client</label>
+      {c.compromise && (
+        <>
+          <label className="small muted">Our way: the paragraph as we would rewrite it (edit freely)</label>
+          <div className="diff small" style={{ marginBottom: 6 }}><Redline before={c.compromise.from} after={ours} /></div>
+          <textarea value={ours} onChange={(e) => setOurs(e.target.value)} rows={5} />
+        </>
+      )}
+      <label className="small muted">Reply to the client (sent only when you approve and send the revisions)</label>
       <textarea value={reply} onChange={(e) => setReply(e.target.value)} rows={3} />
       <div className="row">
-        <button className="btn" disabled={!!busy || !reply.trim()} onClick={() => run(`reply-${c.id}`, { type: 'reply', id: c.id, text: reply }, 'Reply sent. The script was not changed.')}>Send reply, leave the script</button>
-        <button className="btn" disabled={!!busy} onClick={() => run('revise', { type: 'revise', only: c.id }, 'Worked into the draft. Nothing was sent.')}>{busy === 'revise' ? 'Working…' : 'Implement it anyway'}</button>
+        {c.compromise && <button className="btn primary" disabled={!!busy || !reply.trim() || !ours.trim()} onClick={() => run(`ours-${c.id}`, { type: 'compromise', id: c.id, text: ours, reply }, 'Worked in our way. Nothing was sent.')}>Work it in our way</button>}
+        <button className="btn" disabled={!!busy || !reply.trim()} onClick={() => run(`reply-${c.id}`, { type: 'reply', id: c.id, text: reply }, 'Answer saved. Nothing was sent; the script was not changed.')}>Answer, leave the script</button>
+        <button className="btn" disabled={!!busy} onClick={() => run('revise', { type: 'revise', only: c.id }, 'Worked into the draft. Nothing was sent.')}>{busy === 'revise' ? 'Working…' : 'Do exactly what they asked'}</button>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- track changes
+// Struck-through red is removed, green is added. Paragraph breaks are kept.
+function Redline({ before, after }) {
+  const runs = wordDiff(before, after);
+  return runs.map((r, i) => (r.t === 'eq' ? <span key={i}>{r.s}</span> : r.t === 'del' ? <del key={i}>{r.s}</del> : <ins key={i}>{r.s}</ins>));
+}
+
+const SOURCE = { generated: 'written by the app', imported: 'imported', edit: 'edited by hand', revision: 'client revisions' };
+function Versions({ script, show = (t) => t }) {
+  const vs = script.versions || [];
+  const sharedV = script.shared?.version || null;
+  const latest = vs.length;
+  const [from, setFrom] = useState(sharedV && sharedV < latest ? sharedV : Math.max(1, latest - 1));
+  const [to, setTo] = useState(latest);
+  if (vs.length < 2) return null;
+  const a = vs[from - 1]; const b = vs[to - 1];
+  const stats = diffStats(wordDiff(a.text, b.text));
+  const seen = new Set([...(script.sharedBefore || []), ...(sharedV ? [sharedV] : [])]);
+  const label = (v) => `Version ${v.n} · ${SOURCE[v.source] || v.source}${seen.has(v.n) ? ' · client saw it' : ''}`;
+  return (
+    <details className="card pad">
+      <summary className="step-title">Versions and track changes <span className="muted" style={{ fontWeight: 400 }}>· {vs.length} versions</span></summary>
+      <ul className="small" style={{ margin: '10px 0' }}>
+        {[...vs].reverse().map((v) => <li key={v.n}>{label(v)} · <When at={v.at} />{v.by ? ` · ${v.by}` : ''}</li>)}
+      </ul>
+      <div className="row" style={{ alignItems: 'center' }}>
+        <span className="small">Compare</span>
+        <select style={{ width: 'auto' }} value={from} onChange={(e) => setFrom(Number(e.target.value))}>{vs.map((v) => <option key={v.n} value={v.n}>{label(v)}</option>)}</select>
+        <span className="small">with</span>
+        <select style={{ width: 'auto' }} value={to} onChange={(e) => setTo(Number(e.target.value))}>{vs.map((v) => <option key={v.n} value={v.n}>{label(v)}</option>)}</select>
+        <span className="muted small">{stats.ins} words added · {stats.del} removed</span>
+      </div>
+      <div className="diff script-body" style={{ whiteSpace: 'pre-wrap', marginTop: 12 }}><Redline before={show(a.text)} after={show(b.text)} /></div>
+    </details>
   );
 }
 
@@ -460,6 +509,7 @@ function Earlier({ comments, version, admin }) {
 // ---------------------------------------------------------------- client
 function ClientScript({ script, project, busy, setBusy, post, say, win }) {
   const [general, setGeneral] = useState('');
+  const [changes, setChanges] = useState(false);
   if (!script) return <section className="card pad"><div className="step-title">Your script isn&apos;t ready yet</div><p className="muted small" style={{ margin: 0 }}>We&apos;ll email you as soon as it is.</p></section>;
   const run = async (key, body, ok) => { setBusy(key); const d = await post(body, ok); setBusy(''); return d; };
   // Locked once approved, once the project locked it, or once the review window has closed.
@@ -489,10 +539,20 @@ function ClientScript({ script, project, busy, setBusy, post, say, win }) {
           </div>
         </section>
       )}
+      {script.previousText && (
+        <div className="row" style={{ marginBottom: 8 }}>
+          <button className="btn" onClick={() => setChanges(!changes)}>{changes ? 'Back to the script' : `Show what changed since version ${script.previousVersion}`}</button>
+          {changes && <span className="muted small">Removed text is struck through in red; new text is in green.</span>}
+        </div>
+      )}
+      {changes && script.previousText ? (
+        <section className="card pad"><div className="diff script-body" style={{ whiteSpace: 'pre-wrap' }}><Redline before={script.previousText} after={script.text} /></div></section>
+      ) : (
       <section className="card pad">
         <Paragraphs text={script.text} comments={script.comments} version={script.version} locked={locked}
           onComment={(c) => post({ type: 'comment', ...c }, 'Comment added')} onRemove={(id) => post({ type: 'uncomment', id })} />
       </section>
+      )}
       {!locked && (
         <section className="card pad">
           <div className="step-title">A comment on the script as a whole</div>

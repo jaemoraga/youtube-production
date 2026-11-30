@@ -452,3 +452,7 @@ table.small td, table.small th { font-size: 13px; padding: 6px 8px; vertical-ali
 .code-form { display: grid; grid-template-columns: 1.2fr .9fr .8fr 1fr .8fr 1.6fr auto; gap: 8px; align-items: end; }
 .code-form label span { display: block; }
 @media (max-width: 760px) { .code-form { grid-template-columns: 1fr 1fr; } .order-line { align-items: flex-start; } }
+
+/* track changes */
+.diff del { background: #fde8e8; color: #9b1c1c; text-decoration: line-through; }
+.diff ins { background: #e3f6e8; color: #14532d; text-decoration: none; }
