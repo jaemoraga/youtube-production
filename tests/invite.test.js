@@ -18,7 +18,17 @@ const U = await import('../lib/users.js');
 const { safeNext } = await import('../lib/next-path.js');
 const { saveCompanies } = await import('../lib/store.js');
 
-test('an invited colleague from another domain joins the company as a script reviewer, without opening the domain', async () => {
+test('clients can only invite on the company domain, and the error names it', async () => {
+  await saveCompanies([{ slug: 'acme', name: 'Acme', domains: ['acme.com', 'acme.de'], contacts: [] }, { slug: 'nodom', name: 'No Domain', domains: [], contacts: [] }]);
+  const by = { email: 'boss@acme.com', name: 'Boss' };
+  await assert.rejects(U.inviteClientContact('acme', { email: 'pr@agency.io', first: 'P', last: 'L' }, { by, projectId: 'p1', purpose: 'script', companyDomainOnly: true }), /@acme\.com or @acme\.de/);
+  const { user } = await U.inviteClientContact('acme', { email: 'ana@acme.de', first: 'Ana', last: 'M' }, { by, projectId: 'p1', purpose: 'script', companyDomainOnly: true });
+  assert.equal(user.company, 'acme');
+  await assert.rejects(U.inviteClientContact('nodom', { email: 'x@gmail.com', first: 'X', last: 'Y' }, { by, projectId: 'p2', purpose: 'script', companyDomainOnly: true }), /no company email domain/);
+  assert.deepEqual(await U.companyDomains('acme'), ['acme.com', 'acme.de']);
+});
+
+test('HTR can still add someone from another domain as a script reviewer, without opening the domain', async () => {
   await saveCompanies([{ slug: 'chatlyn', name: 'chatlyn', domains: ['chatlyn.com'], contacts: [] }, { slug: 'other', name: 'Other', domains: ['other.com'], contacts: [] }]);
   const by = { email: 'av@chatlyn.com', name: 'Alvaro Villardon' };
   const { user } = await U.inviteClientContact('chatlyn', { email: 'pr@agency.io', first: 'Pat', last: 'Lee' }, { by, projectId: 'p1', purpose: 'script' });
