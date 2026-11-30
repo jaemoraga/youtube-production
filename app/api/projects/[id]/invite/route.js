@@ -9,9 +9,19 @@ import { getProject, saveProject } from '@/lib/projects.js';
 import { getScript } from '@/lib/script.js';
 import { guard } from '@/lib/session.js';
 import { windowOpen } from '@/lib/stages.js';
-import { inviteClientContact } from '@/lib/users.js';
+import { companyDomains, inviteClientContact } from '@/lib/users.js';
 
 export const dynamic = 'force-dynamic';
+
+// The company's registered email domains, shown on the invite form.
+export async function GET(request, { params }) {
+  const [s, denied] = await guard(request, ['admin', 'client']);
+  if (denied) return denied;
+  const { id } = await params;
+  const p = await getProject(id);
+  if (!p || (s.r === 'client' && p.company !== s.c)) return Response.json({ error: 'Not found' }, { status: 404 });
+  return Response.json({ domains: await companyDomains(p.company) });
+}
 
 export async function POST(request, { params }) {
   const [s, denied] = await guard(request, ['admin', 'client']);
@@ -30,7 +40,7 @@ export async function POST(request, { params }) {
   const script = await getScript(p.id).catch(() => null);
   const purpose = script?.versions?.length ? 'script' : 'project';
   try {
-    await inviteClientContact(p.company, { email, first, last }, { by: who, projectId: p.id, purpose });
+    await inviteClientContact(p.company, { email, first, last }, { by: who, projectId: p.id, purpose, companyDomainOnly: s.r === 'client' });
   } catch (e) {
     return Response.json({ error: e.message }, { status: e.status || 500 });
   }

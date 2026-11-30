@@ -641,11 +641,16 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
   );
 }
 
-// Bring a colleague into the review. They sign in with their own email and a code, so every comment is theirs.
+// Bring a colleague into the review. Only addresses on the company's registered domain(s); each person signs
+// in with their own email and a code, so every comment is theirs.
 function Invite({ projectId, deadline }) {
   const [f, setF] = useState({ first: '', last: '', email: '' });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [domains, setDomains] = useState(null);
+  useEffect(() => { api(`/api/projects/${projectId}/invite`).then((d) => setDomains(d.domains || [])).catch(() => setDomains([])); }, [projectId]);
+  const at = (domains || []).map((d) => `@${d}`).join(' or ');
+  const onDomain = !f.email.includes('@') || (domains || []).includes(f.email.trim().toLowerCase().split('@')[1]);
   const send = async (e) => {
     e.preventDefault(); setBusy(true); setMsg('');
     try {
@@ -654,21 +659,29 @@ function Invite({ projectId, deadline }) {
       setF({ first: '', last: '', email: '' });
     } catch (e2) { setMsg(e2.message); } finally { setBusy(false); }
   };
+  if (domains === null) return null;
   return (
     <section className="card pad">
       <div className="step-title">Invite a teammate to review</div>
-      <p className="muted small" style={{ marginTop: 0 }}>Anyone you invite, from any company email or agency, signs in with their own email and a one-time code, so each comment shows who wrote it.{deadline ? <> Their comments count until <When at={deadline} />.</> : null}</p>
-      <form onSubmit={send}>
-        <div className="row" style={{ flexWrap: 'nowrap' }}>
-          <input type="text" placeholder="First name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} required />
-          <input type="text" placeholder="Last name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} required />
-        </div>
-        <input type="email" placeholder="Their email" style={{ marginTop: 8 }} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required />
-        <div className="row" style={{ marginTop: 8 }}>
-          <button className="btn" disabled={busy}>{busy ? 'Sending…' : 'Send invite'}</button>
-          {msg && <span className="small">{msg}</span>}
-        </div>
-      </form>
+      {!domains.length ? (
+        <p className="muted small" style={{ margin: 0 }}>Your account has no company email domain registered. To add a teammate, contact Hotel Tech Report.</p>
+      ) : (
+        <>
+          <p className="muted small" style={{ marginTop: 0 }}>Invites must use a company email address ending in <b>{at}</b>. Each teammate signs in with their own email and a one-time code, so every comment shows who wrote it.{deadline ? <> Their comments count until <When at={deadline} />.</> : null} For anyone outside your company, such as an agency, contact Hotel Tech Report.</p>
+          <form onSubmit={send}>
+            <div className="row" style={{ flexWrap: 'nowrap' }}>
+              <input type="text" placeholder="First name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} required />
+              <input type="text" placeholder="Last name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} required />
+            </div>
+            <input type="email" placeholder={`name@${domains[0]}`} style={{ marginTop: 8 }} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required />
+            {!onDomain && <div className="small" style={{ color: 'var(--err)', marginTop: 4 }}>Use an address ending in {at}.</div>}
+            <div className="row" style={{ marginTop: 8 }}>
+              <button className="btn" disabled={busy || !onDomain}>{busy ? 'Sending…' : 'Send invite'}</button>
+              {msg && <span className="small">{msg}</span>}
+            </div>
+          </form>
+        </>
+      )}
     </section>
   );
 }

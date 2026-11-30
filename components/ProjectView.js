@@ -743,9 +743,13 @@ function People({ people, p, act, say }) {
           <input type="email" placeholder="Work email" style={{ marginTop: 8 }} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
           <div className="row" style={{ marginTop: 8 }}>
             <button className="btn" disabled={busy || !f.email.trim()}>Add without emailing</button>
+            <button type="button" className="btn" disabled={busy || !f.email.trim() || !f.first.trim() || !f.last.trim()} title="Any email domain, such as the client's agency. Emails them an invite; once a script exists they always land on it." onClick={async () => {
+              setBusy(true);
+              try { await api(`/api/projects/${p.id}/invite`, { method: 'POST', body: f }); window.location.reload(); } catch (e) { say(e.message); setBusy(false); }
+            }}>Invite and email them</button>
             <button type="button" className="linkbtn" onClick={() => setOpen(false)}>Cancel</button>
           </div>
-          <p className="hint">No email is sent now. They can sign in with this address and will land in this project, and so will colleagues on the same email domain. From then on, update requests, messages and script shares do email them.</p>
+          <p className="hint">Invite and email them: works for any domain (an agency, a contractor) without opening that domain to anyone else, and once a script exists they always land on it. Add without emailing: no email is sent now. They can sign in with this address and will land in this project, and so will colleagues on the same email domain. From then on, update requests, messages and script shares do email them.</p>
         </form>
       )}
     </section>
