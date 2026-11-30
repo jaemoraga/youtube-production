@@ -1,4 +1,4 @@
-# Transcribe
+# Hotel Tech Report YouTube Studio
 
 Upload a video, get a transcript with speaker names and timestamps. Clients can upload too,
 each through their own private link.

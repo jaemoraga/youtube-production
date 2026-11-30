@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 export function Brand({ href = '/admin' }) {
   return (
     <a className="brand" href={href}>
-      <span className="mark"><span /></span>Transcribe
+      <span className="mark"><span /></span>Hotel Tech Report YouTube Studio
     </a>
   );
 }
