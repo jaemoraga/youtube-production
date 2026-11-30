@@ -194,15 +194,16 @@ function Projects({ projects, reload, say }) {
           <div className="empty">{show === 'mine' ? 'Nothing waiting on you.' : show === 'client' ? 'Nothing with a client.' : show === 'editor' ? 'Nothing with the editor.' : show === 'complete' ? 'No finished projects yet.' : 'No projects yet. Clients sign up at /client-submission/youtube.'}</div>
         ) : (
           <table>
-            <thead><tr><th>Company</th><th className="hide-sm">Project</th><th>Status</th><th className="hide-sm">Next</th><th className="hide-sm">Last activity</th></tr></thead>
+            <thead><tr><th>Company</th><th>Status</th><th className="hide-sm" style={{ textAlign: 'right' }}>Words</th><th className="hide-sm" style={{ textAlign: 'right' }}>Rating</th><th className="hide-sm">Next</th><th className="hide-sm">Last activity</th></tr></thead>
             <tbody>
               {list.map((p) => {
                 const st = projectStatus(p); const win = activeWindow(p); const m = materialsStage(p);
                 return (
                   <tr key={p.id} className="click" onClick={() => { location.href = `/admin/projects/${p.id}`; }}>
                     <td className="name">{p.companyName}</td>
-                    <td className="hide-sm muted">{p.name}</td>
                     <td><StatusPill status={st} /></td>
+                    <td className="hide-sm small" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{p.scriptSummary ? p.scriptSummary.words.toLocaleString('en-US') : <span className="muted">—</span>}</td>
+                    <td className="hide-sm small" style={{ textAlign: 'right', whiteSpace: 'nowrap' }} title={p.scriptSummary?.score ? 'Independent score of the draft, before final fixes' : p.scriptSummary?.imported ? 'Imported script: not scored' : ''}>{p.scriptSummary?.score ? `${p.scriptSummary.score}/100` : <span className="muted">{p.scriptSummary?.imported ? 'Imported' : '—'}</span>}</td>
                     <td className="hide-sm small">{win ? <ShotClock window={win.window} label={win.key === 'script' ? 'send requests' : 'leave feedback'} compact /> : st === 'submitted' ? (m === 'scripting' ? 'Generate the script' : m === 'internal' ? 'Fill the internal dossier' : 'Approve the materials') : st === 'script-internal' ? 'Review and release the script' : st === 'script-revisions' ? 'Implement revisions, then lock' : st === 'shooting' ? 'Film, then attach footage' : st === 'editing' ? 'Editor cuts V1' : st === 'v1-revisions' ? 'Editor cuts V2' : st === 'final-revisions' ? 'Editor finishes' : ''}</td>
                     <td className="hide-sm muted small">{when(p.updatedAt || p.createdAt)}</td>
                   </tr>
