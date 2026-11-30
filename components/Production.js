@@ -30,7 +30,7 @@ export function ShotClock({ window: w, label, compact = false }) {
   );
 }
 
-const CLIENT_WORD = { script: 'send your script edit requests', v1: 'leave feedback on the first cut', v2: 'leave your final feedback' };
+const CLIENT_WORD = { script: 'add your script edit requests', v1: 'leave feedback on the first cut', v2: 'leave your final feedback' };
 
 // ---------------------------------------------------------------- client
 export function ClientProduction({ p, act, preview }) {

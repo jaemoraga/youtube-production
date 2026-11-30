@@ -61,7 +61,7 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
         </div>
         <span style={{ flex: 'none', marginTop: 8 }}><StatusPill status={status} forClient={!admin} /></span>
       </div>
-      {!admin && win && <ShotClock window={win.window} label={win.key === 'script' ? 'send your script edit requests' : win.key === 'v1' ? 'leave feedback on the first cut' : 'leave your final feedback'} />}
+      {!admin && win && <ShotClock window={win.window} label={win.key === 'script' ? 'add your script edit requests' : win.key === 'v1' ? 'leave feedback on the first cut' : 'leave your final feedback'} />}
 
       {admin && <Overview p={p} jobs={jobs} htrEnabled={htrEnabled} />}
       {admin && (
