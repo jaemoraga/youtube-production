@@ -1,7 +1,7 @@
 import './globals.css';
 
 export const metadata = {
-  title: 'Transcribe',
+  title: 'Hotel Tech Report YouTube Studio',
   robots: { index: false, follow: false },
 };
 
