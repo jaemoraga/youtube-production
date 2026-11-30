@@ -11,7 +11,7 @@ async function post(path, body) {
 // Email -> (new clients: name + company) -> 6-digit code -> signed in for 7 days.
 // as="admin": company-domain staff. as="client": sponsors. passwordFallback: admin password until email is set up.
 // intent="interest": sign-up from the public home page. Creates the account but no project.
-export default function CodeLogin({ as, heading, sub, intent, passwordFallback = false, embedded = false }) {
+export default function CodeLogin({ as, heading, sub, intent, next = null, passwordFallback = false, embedded = false }) {
   const [step, setStep] = useState(passwordFallback ? 'password' : 'email');
   const [f, setF] = useState({ email: '', first: '', last: '', company: '', code: '', password: '' });
   const [busy, setBusy] = useState(false);
@@ -35,7 +35,7 @@ export default function CodeLogin({ as, heading, sub, intent, passwordFallback =
 
   const verify = (e) => {
     e.preventDefault();
-    run(async () => { const r = await post('/api/auth/verify', { email: f.email, code: f.code }); window.location.href = r.redirect; });
+    run(async () => { const r = await post('/api/auth/verify', { email: f.email, code: f.code, next }); window.location.href = r.redirect; });
   };
 
   const password = (e) => {

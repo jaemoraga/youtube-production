@@ -1,7 +1,7 @@
 // Public landing page for sponsors: what they get, how it works, and sign-in / sign-up.
 import { redirect } from 'next/navigation';
 import CodeLogin from '@/components/CodeLogin.js';
-import { getSession } from '@/lib/session.js';
+import { getSession, safeNext } from '@/lib/session.js';
 import { STEPS, VideoExamples } from '@/components/VideoExamples.js';
 
 export const dynamic = 'force-dynamic';
@@ -14,8 +14,9 @@ const READY = [
   { title: 'Product demo', text: 'An unedited screen-share of your software, ideally 20+ minutes with voice-over. Not a marketing video.' },
 ];
 
-export default async function SponsorLanding() {
-  if ((await getSession())?.r === 'client') redirect('/client-submission/youtube');
+export default async function SponsorLanding({ searchParams }) {
+  const next = safeNext((await searchParams)?.next);
+  if ((await getSession())?.r === 'client') redirect(next || '/client-submission/youtube');
   return (
     <div className="landing">
       <header className="top wrap-wide" style={{ marginBottom: 0 }}>
@@ -50,7 +51,7 @@ export default async function SponsorLanding() {
         <aside className="signin-col">
           <div className="card pad signin">
             <div className="eyebrow" style={{ marginBottom: 6 }}>Start with step 1</div>
-            <CodeLogin as="client" embedded heading="Sign in to your portal" sub="New here? Enter your work email and we'll set up your account." />
+            <CodeLogin as="client" embedded next={next} heading={next?.endsWith('/script') ? 'Sign in to review the script' : 'Sign in to your portal'} sub={next?.endsWith('/script') ? 'Enter your work email. We will email you a 6-digit code so we know who is commenting.' : "New here? Enter your work email and we'll set up your account."} />
             <div className="ready-list">
               <div className="small" style={{ fontWeight: 600, marginBottom: 6 }}>Your pre-production checklist:</div>
               {READY.map((r) => (

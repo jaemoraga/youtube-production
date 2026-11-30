@@ -11,8 +11,8 @@ export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Sponsor portal · Hotel Tech Report' };
 
 export default async function ClientProject({ params }) {
-  const s = await requirePage('client');
   const { id } = await params;
+  const s = await requirePage('client', `/client-submission/youtube/p/${id}`);
   const p = await getProject(id);
   if (!p || p.company !== s.c) notFound();
   const sc = forClient(await getScript(p.id));

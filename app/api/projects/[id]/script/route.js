@@ -104,7 +104,7 @@ export async function POST(request, { params }) {
       switch (a.type) {
         case 'comment':
           if (p.script?.window && !clientWindowOpen()) throw Object.assign(new Error('The review window for this script has closed.'), { status: 400 });
-          script = await S.addComment(p, who, { para: a.para, quote: a.quote, text: a.text }); break;
+          script = await S.addComment(p, who, { para: a.para, quote: a.quote, text: a.text, cid: a.cid }); break;
         case 'uncomment': script = await S.removeComment(p, who, a.id); break;
         case 'submit': {
           if (p.script?.window && !clientWindowOpen()) throw Object.assign(new Error('The review window for this script has closed.'), { status: 400 });

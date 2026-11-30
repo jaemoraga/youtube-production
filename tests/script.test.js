@@ -12,7 +12,7 @@ mock.module('@vercel/blob', {
   namedExports: {
     get: async (p) => (blobs.has(p) ? { statusCode: 200, stream: new Response(blobs.get(p)).body } : null),
     put: async (p, body) => { blobs.set(p, body); return { pathname: p }; },
-    del: async (p) => { blobs.delete(p); }, list: async () => ({ blobs: [], hasMore: false }),
+    del: async (p) => { blobs.delete(p); }, list: async ({ prefix = '' } = {}) => ({ blobs: [...blobs.keys()].filter((k) => k.startsWith(prefix)).map((pathname) => ({ pathname })), hasMore: false }),
     head: async () => null, issueSignedToken: async () => ({}), presignUrl: async () => ({}),
   },
 });
@@ -514,6 +514,23 @@ test('our way: a held request is worked in as the editor rewrote it, and answere
   assert.deepEqual([seen.version, seen.comments[0].status, seen.comments[0].reply], [2, 'implemented', 'We added what reviewers say about value.']);
   assert.equal(seen.previousVersion, 1);
   ai.reply = null;
+});
+
+test('client comments are never lost: retries are not saved twice, and an overwritten comment comes back', async () => {
+  const p5 = { ...project, id: 'p5p5p5p5' };
+  await S.startScript(p5, { who: admin });
+  for (let i = 0; i < 12; i++) await S.runNextStep(p5);
+  await S.share(p5, admin);
+  await S.addComment(p5, client, { para: 0, text: 'First.', cid: 'aaaaaaaaaaaa' });
+  await S.addComment(p5, client, { para: 0, text: 'First.', cid: 'aaaaaaaaaaaa' });
+  assert.equal((await S.getScript(p5.id)).comments.length, 1, 'the same comment sent twice is saved once');
+  // Two people save at the same moment: the second write was based on a copy without the first comment.
+  const stale = JSON.parse(blobs.get('scripts/p5p5p5p5.json'));
+  await S.addComment(p5, client, { para: 1, text: 'Second.', cid: 'bbbbbbbbbbbb' });
+  blobs.set('scripts/p5p5p5p5.json', JSON.stringify(stale));
+  assert.deepEqual((await S.getScript(p5.id)).comments.map((c) => c.text), ['First.', 'Second.']);
+  await S.removeComment(p5, client, 'bbbbbbbbbbbb');
+  assert.deepEqual((await S.getScript(p5.id)).comments.map((c) => c.text), ['First.'], 'a removed comment stays removed');
 });
 
 test('an unreadable AI answer changes nothing', async () => {
