@@ -725,6 +725,8 @@ function People({ people, p, act, say }) {
         <div key={x.email} className="person">
           <div style={{ fontWeight: 500 }}>{x.name}</div>
           <div className="small"><a href={`mailto:${x.email}`}>{x.email}</a></div>
+          {x.invitedFor?.purpose === 'script' && <div className="small"><span className="pill st-submitted">Script reviewer</span> <span className="muted">{x.invitedFor.byName ? `invited by ${x.invitedFor.byName}` : x.invitedFor.via ? `joined from a shared script link` : 'invited'}{x.invitedFor.at ? ` ${when(x.invitedFor.at)}` : ''}</span></div>}
+          {x.invitedFor?.purpose === 'project' && <div className="small muted">{x.invitedFor.byName ? `Invited by ${x.invitedFor.byName}` : 'Invited'}{x.invitedFor.at ? ` ${when(x.invitedFor.at)}` : ''}</div>}
           <div className="muted small">
             {x.addedByAdmin && !x.lastLoginAt
               ? <>Added by Hotel Tech Report{x.joinedAt ? ` ${when(x.joinedAt)}` : ''} · has not signed in yet · <button className="linkbtn" style={{ padding: 0 }} disabled={busy} onClick={() => window.confirm(`Remove ${x.email}?`) && change({ removeContact: x.email })}>Remove</button></>

@@ -456,3 +456,7 @@ table.small td, table.small th { font-size: 13px; padding: 6px 8px; vertical-ali
 /* track changes */
 .diff del { background: #fde8e8; color: #9b1c1c; text-decoration: line-through; }
 .diff ins { background: #e3f6e8; color: #14532d; text-decoration: none; }
+.notice { padding: 12px 14px; border-radius: 10px; font-size: 14px; line-height: 1.5; }
+.notice.warn { background: #fff7e6; border: 1px solid #f5d48a; }
+.notice.err { background: #fde8e8; border: 1px solid #f3b4b4; }
+.notice ul { margin: 6px 0 0; padding-left: 18px; }

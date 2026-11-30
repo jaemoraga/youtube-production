@@ -10,8 +10,8 @@ export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Your script · Hotel Tech Report' };
 
 export default async function ClientScript({ params }) {
-  const s = await requirePage('client');
   const { id } = await params;
+  const s = await requirePage('client', `/client-submission/youtube/p/${id}/script`);
   const p = await getProject(id);
   if (!p || p.company !== s.c) notFound();
   const script = forClient(await getScript(p.id));

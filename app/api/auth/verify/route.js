@@ -6,7 +6,8 @@ import { checkCode, normEmail } from '@/lib/codes.js';
 import { listProjects } from '@/lib/projects.js';
 import { startSession } from '@/lib/session.js';
 import { recordVisit } from '@/lib/notifications.js';
-import { getMember, registerUser, touchLogin } from '@/lib/users.js';
+import { getMember, markScriptReviewer, registerUser, scriptHome, touchLogin } from '@/lib/users.js';
+import { safeNext } from '@/lib/session.js';
 
 const MESSAGES = { wrong: 'That code is not right.', expired: 'That code has expired. Request a new one.', locked: 'Too many wrong tries. Request a new code.' };
 
@@ -27,8 +28,12 @@ export async function POST(request) {
   if (!user) return Response.json({ error: 'Account not found. Start again.' }, { status: 400 });
   // Signing in never creates a project. A project opens when an order is paid (lib/orders.js) or HTR
   // creates one in the admin. Someone with no project lands on the order page.
-  await touchLogin(user);
   const projects = await listProjects({ company: user.company });
+  // Arrived from a shared script link: a newcomer is there to review that script.
+  const next = safeNext(body.next);
+  const linked = next?.match(/\/p\/([^/]+)\/script$/)?.[1];
+  if (linked && !scriptHome(user) && (isNew || !user.lastLoginAt) && projects.some((x) => x.id === linked)) user = await markScriptReviewer(user, linked, 'shared link');
+  await touchLogin(user);
   const [project] = projects;
   for (const pr of projects) await recordVisit(pr.id, { email, page: 'signed in' }).catch(() => null);
   after(async () => {
@@ -42,5 +47,7 @@ export async function POST(request) {
       : { subject: `Client signed in: ${name} (${company})`, text: `${name} (${email}) from ${company} signed in to the sponsor portal.\n\n${where}` });
   });
   await startSession({ role: 'client', email, company: user.company });
-  return Response.json({ redirect: '/client-submission/youtube' });
+  const home = scriptHome(user);
+  const own = (path) => path && projects.some((x) => path.includes(`/p/${x.id}`));
+  return Response.json({ redirect: (own(home) && home) || (own(next) && next) || '/client-submission/youtube' });
 }

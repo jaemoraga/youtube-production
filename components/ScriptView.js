@@ -7,6 +7,14 @@ import { windowOpen } from '@/lib/stages.js';
 import { ShotClock } from './Production.js';
 import { api, download, useToast } from './ui.js';
 
+// The browser keeps a copy of everything a client writes until the server confirms it: a half-typed
+// comment survives a reload, and a comment that could not be saved is retried until it is.
+const local = {
+  get: (k, d) => { try { const v = window.localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set: (k, v) => { try { if (v === null) window.localStorage.removeItem(k); else window.localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: nothing to keep */ } },
+};
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+
 const HEADING = /^\[[A-Z][A-Z &/\-]{2,40}\]$/;
 const paragraphsOf = (text) => String(text || '').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
 // Dates are only formatted in the browser, so the server and the browser never disagree on time zone.
@@ -99,7 +107,7 @@ export default function ScriptView({ projectId, project, role, initial, ai = nul
     <div className="script-stack">
       {admin
         ? <AdminScript {...{ script, project, ai, busy, setBusy, post, writeAll, say, suggestedWebsite, projectId, note, win }} />
-        : <ClientScript {...{ script, project, busy, setBusy, post, say, win }} />}
+        : <ClientScript {...{ script, setScript, projectId, url, project, busy, setBusy, post, say, win }} />}
       {problem && <div className="callout script-problem"><b>That didn&apos;t work.</b> {problem}</div>}
       {toast}
     </div>
@@ -294,7 +302,7 @@ function Drafted({ c, busy, run }) {
   return (
     <div className="decision">
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <b>{c.by?.name || 'Client'}</b>
+        <span><b>{c.by?.name || 'Client'}</b>{c.by?.email ? <span className="muted small"> ({c.by.email})</span> : null}</span>
         <span className="pill st-approved">{c.decision === 'declined' ? 'Answered, script unchanged' : c.decision === 'our-way' ? 'Worked in our way' : 'Worked into the draft'}</span>
       </div>
       {(c.quote || c.paraText) && <blockquote>{c.quote || c.paraText}</blockquote>}
@@ -364,7 +372,7 @@ function Decision({ c, busy, run }) {
   return (
     <div className="decision">
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <b>{c.by?.name || 'Client'}</b>
+        <span><b>{c.by?.name || 'Client'}</b>{c.by?.email ? <span className="muted small"> ({c.by.email})</span> : null}</span>
         <span className="pill st-changes">{c.category === 'C' ? 'Recommend declining' : 'Needs your approval'}</span>
       </div>
       {(c.quote || c.paraText) && <blockquote>{c.quote || c.paraText}</blockquote>}
@@ -448,7 +456,7 @@ function Thread({ c, admin, onRemove }) {
   return (
     <div className="msg script-comment">
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <span className="small"><b>{c.by?.name || 'Client'}</b> <span className="muted">· <When at={c.at} /></span></span>
+        <span className="small"><b>{c.by?.name || 'Client'}</b>{admin && c.by?.email ? <span className="muted"> ({c.by.email})</span> : null} <span className="muted">· <When at={c.at} /></span></span>
         <span className={`pill ${cls}`}>{!admin && c.status === 'open' ? 'Sent to Hotel Tech Report' : label}</span>
       </div>
       {c.quote && <blockquote>{c.quote}</blockquote>}
@@ -460,13 +468,25 @@ function Thread({ c, admin, onRemove }) {
   );
 }
 
-function Paragraphs({ text, comments, version, admin, onComment, onRemove, locked }) {
-  const [at, setAt] = useState(null);
-  const [draft, setDraft] = useState('');
-  const [quote, setQuote] = useState('');
+function Paragraphs({ text, comments, version, admin, onComment, onRemove, locked, draftKey = null }) {
+  const [at, setAtState] = useState(null);
+  const [draft, setDraftState] = useState('');
+  const [quote, setQuoteState] = useState('');
+  // A half-written comment is kept in this browser, so a reload or a closed tab does not lose it.
+  const keep = (a, d, q) => { if (draftKey) local.set(draftKey, a === null ? null : { at: a, draft: d, quote: q }); };
+  const setAt = (a) => { setAtState(a); keep(a, a === null ? '' : draft, a === null ? '' : quote); };
+  const setDraft = (d) => { setDraftState(d); keep(at, d, quote); };
+  const setQuote = (q) => { setQuoteState(q); keep(at, draft, q); };
+  useEffect(() => {
+    if (!draftKey) return;
+    const d = local.get(draftKey, null);
+    if (d && Number.isInteger(d.at) && d.at < paragraphsOf(text).length) { setAtState(d.at); setDraftState(d.draft || ''); setQuoteState(d.quote || ''); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
   const startComment = (i) => {
     const sel = typeof window !== 'undefined' ? String(window.getSelection() || '').trim() : '';
-    setQuote(sel && paragraphsOf(text)[i].includes(sel) ? sel.slice(0, 600) : ''); setDraft(''); setAt(i);
+    const q = sel && paragraphsOf(text)[i].includes(sel) ? sel.slice(0, 600) : '';
+    setQuoteState(q); setDraftState(''); setAtState(i); keep(i, '', q);
   };
   return (
     <div className="script-body">
@@ -507,9 +527,51 @@ function Earlier({ comments, version, admin }) {
 }
 
 // ---------------------------------------------------------------- client
-function ClientScript({ script, project, busy, setBusy, post, say, win }) {
-  const [general, setGeneral] = useState('');
+function ClientScript({ script, setScript, projectId, url, project, busy, setBusy, post, say, win }) {
+  const KEY = `htr-script-${projectId}`;
+  const [general, setGeneralState] = useState('');
+  const setGeneral = (t) => { setGeneralState(t); local.set(`${KEY}-general`, t || null); };
+  useEffect(() => { const g = local.get(`${KEY}-general`, ''); if (g) setGeneralState(g); }, [KEY]);
   const [changes, setChanges] = useState(false);
+  // Comments not yet confirmed by the server, kept in this browser.
+  const [outbox, setOutbox] = useState([]);
+  const [lost, setLost] = useState([]);
+  const flushing = useRef(false);
+  const saveOutbox = (list) => { local.set(`${KEY}-outbox`, list.length ? list : null); setOutbox(list); };
+  const flush = async () => {
+    if (flushing.current) return;
+    flushing.current = true;
+    try {
+      for (const c of local.get(`${KEY}-outbox`, [])) {
+        try {
+          const d = await api(url, { method: 'POST', body: { type: 'comment', ...c } });
+          setScript(d.script);
+          saveOutbox(local.get(`${KEY}-outbox`, []).filter((x) => x.cid !== c.cid));
+        } catch (e) {
+          // Turned down for good (the window closed, the script was approved): stop retrying, keep the text visible.
+          if (e.status && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status)) {
+            saveOutbox(local.get(`${KEY}-outbox`, []).filter((x) => x.cid !== c.cid));
+            setLost((l) => [...l, { ...c, error: e.message }]);
+          } else break; // offline or a server hiccup: try again shortly
+        }
+      }
+    } finally { flushing.current = false; }
+  };
+  useEffect(() => {
+    setOutbox(local.get(`${KEY}-outbox`, []));
+    flush();
+    const t = setInterval(flush, 15000);
+    window.addEventListener('online', flush);
+    return () => { clearInterval(t); window.removeEventListener('online', flush); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [KEY]);
+  const addComment = async (c) => {
+    saveOutbox([...local.get(`${KEY}-outbox`, []), { ...c, cid: newId(), savedAt: new Date().toISOString() }]);
+    await flush();
+    const left = local.get(`${KEY}-outbox`, []).length;
+    say(left ? 'Kept in this browser. We will keep trying to save it.' : 'Comment saved');
+    return true;
+  };
   if (!script) return <section className="card pad"><div className="step-title">Your script isn&apos;t ready yet</div><p className="muted small" style={{ margin: 0 }}>We&apos;ll email you as soon as it is.</p></section>;
   const run = async (key, body, ok) => { setBusy(key); const d = await post(body, ok); setBusy(''); return d; };
   // Locked once approved, once the project locked it, or once the review window has closed.
@@ -539,6 +601,19 @@ function ClientScript({ script, project, busy, setBusy, post, say, win }) {
           </div>
         </section>
       )}
+      {outbox.length > 0 && (
+        <div className="notice warn" style={{ marginBottom: 12 }}>
+          <b>{outbox.length === 1 ? '1 comment is' : `${outbox.length} comments are`} not saved to Hotel Tech Report yet.</b> {outbox.length === 1 ? 'It is' : 'They are'} kept safely in this browser and we keep retrying. Please keep this page open, or come back to it in this browser.
+          <button className="linkbtn" onClick={flush}>Try again now</button>
+          <ul className="small">{outbox.map((c) => <li key={c.cid}>{c.text}</li>)}</ul>
+        </div>
+      )}
+      {lost.length > 0 && (
+        <div className="notice err" style={{ marginBottom: 12 }}>
+          <b>We could not save {lost.length === 1 ? 'this comment' : 'these comments'}.</b> Please copy {lost.length === 1 ? 'it' : 'them'} and email us so nothing is lost.
+          <ul className="small">{lost.map((c) => <li key={c.cid}>{c.text} <span className="muted">({c.error})</span></li>)}</ul>
+        </div>
+      )}
       {script.previousText && (
         <div className="row" style={{ marginBottom: 8 }}>
           <button className="btn" onClick={() => setChanges(!changes)}>{changes ? 'Back to the script' : `Show what changed since version ${script.previousVersion}`}</button>
@@ -550,17 +625,50 @@ function ClientScript({ script, project, busy, setBusy, post, say, win }) {
       ) : (
       <section className="card pad">
         <Paragraphs text={script.text} comments={script.comments} version={script.version} locked={locked}
-          onComment={(c) => post({ type: 'comment', ...c }, 'Comment added')} onRemove={(id) => post({ type: 'uncomment', id })} />
+          onComment={addComment} onRemove={(id) => post({ type: 'uncomment', id })} draftKey={`${KEY}-draft`} />
       </section>
       )}
       {!locked && (
         <section className="card pad">
           <div className="step-title">A comment on the script as a whole</div>
           <textarea rows={3} placeholder="Anything that isn't about one paragraph" value={general} onChange={(e) => setGeneral(e.target.value)} />
-          <button className="btn" style={{ marginTop: 8 }} disabled={!general.trim()} onClick={async () => { if (await post({ type: 'comment', para: null, text: general }, 'Comment added')) setGeneral(''); }}>Add comment</button>
+          <button className="btn" style={{ marginTop: 8 }} disabled={!general.trim()} onClick={async () => { if (await addComment({ para: null, text: general })) setGeneral(''); }}>Add comment</button>
         </section>
       )}
+      {!locked && <Invite projectId={projectId} deadline={win?.deadline} />}
       <Earlier comments={script.comments} version={script.version} />
     </>
+  );
+}
+
+// Bring a colleague into the review. They sign in with their own email and a code, so every comment is theirs.
+function Invite({ projectId, deadline }) {
+  const [f, setF] = useState({ first: '', last: '', email: '' });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const send = async (e) => {
+    e.preventDefault(); setBusy(true); setMsg('');
+    try {
+      const r = await api(`/api/projects/${projectId}/invite`, { method: 'POST', body: f });
+      setMsg(r.emailed ? `Invite sent to ${f.email}. They will sign in with a code and go straight to this script.` : `${f.email} can now sign in, but the invite email did not go out. Send them this page's link.`);
+      setF({ first: '', last: '', email: '' });
+    } catch (e2) { setMsg(e2.message); } finally { setBusy(false); }
+  };
+  return (
+    <section className="card pad">
+      <div className="step-title">Invite a teammate to review</div>
+      <p className="muted small" style={{ marginTop: 0 }}>Anyone you invite, from any company email or agency, signs in with their own email and a one-time code, so each comment shows who wrote it.{deadline ? <> Their comments count until <When at={deadline} />.</> : null}</p>
+      <form onSubmit={send}>
+        <div className="row" style={{ flexWrap: 'nowrap' }}>
+          <input type="text" placeholder="First name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} required />
+          <input type="text" placeholder="Last name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} required />
+        </div>
+        <input type="email" placeholder="Their email" style={{ marginTop: 8 }} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required />
+        <div className="row" style={{ marginTop: 8 }}>
+          <button className="btn" disabled={busy}>{busy ? 'Sending…' : 'Send invite'}</button>
+          {msg && <span className="small">{msg}</span>}
+        </div>
+      </form>
+    </section>
   );
 }

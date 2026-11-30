@@ -22,7 +22,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   });
   if (res.status === 401 && typeof window !== 'undefined' && !path.includes('/login')) window.location.href = loginFor(window.location.pathname);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status });
   return data;
 }
 

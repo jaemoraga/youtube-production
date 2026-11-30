@@ -36,7 +36,7 @@ export default async function AdminProject({ params }) {
   const company = (await getCompanies()).find((c) => c.slug === p.company);
   const people = await Promise.all((company?.contacts || []).map(async (c) => {
     const u = await getUser(c.email).catch(() => null);
-    return { name: `${c.first || ''} ${c.last || ''}`.trim() || c.email, email: c.email, joinedAt: u?.createdAt || null, lastLoginAt: u?.lastLoginAt || null, addedByAdmin: !!u?.addedByAdmin };
+    return { name: `${c.first || ''} ${c.last || ''}`.trim() || c.email, email: c.email, joinedAt: u?.createdAt || null, lastLoginAt: u?.lastLoginAt || null, addedByAdmin: !!u?.addedByAdmin, invitedFor: u?.invitedFor || null };
   }));
 
   const sc = await getScript(p.id);
