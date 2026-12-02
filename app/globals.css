@@ -494,3 +494,19 @@ mark.doc-hl.on { background: #ffd84d; }
   .doc-add { right: 0; }
 }
 .card:has(> .doc-review), .card:has(> .doc-review) { overflow: visible; }
+
+/* Client phase bar */
+.phasebar { display: flex; gap: 6px; margin: 4px 0 28px; padding: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); overflow-x: auto; }
+.phase { flex: 1; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; text-decoration: none; color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; min-width: 0; }
+.phase-dot { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--border); color: var(--muted); }
+.phase.done { color: var(--text); }
+.phase.done .phase-dot { background: var(--ok); color: #fff; }
+.phase.now { color: var(--text); }
+.phase.now .phase-dot { background: var(--accent); color: #fff; }
+.phase.later { color: var(--faint); }
+.phase.shown { background: var(--accent-soft); }
+a.phase:hover { background: var(--bg); }
+a.phase.shown:hover { background: var(--accent-soft); }
+.phase-note { padding: 16px 18px; border-radius: 12px; background: var(--accent-soft); margin: 0 0 16px; }
+.phase-note b { display: block; margin-bottom: 2px; }
+@media (max-width: 640px) { .phase-label { display: none; } .phase.now .phase-label, .phase.shown .phase-label { display: inline; } .phase { flex: none; } }

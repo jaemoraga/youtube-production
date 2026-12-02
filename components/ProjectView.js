@@ -21,7 +21,7 @@ export function StatusPill({ status, forClient = false }) {
   return <span className={`pill st-${status}${court ? ` court-${court}` : ''}`}>{text}</span>;
 }
 
-export default function ProjectView({ initial, role, templateUrl, jobs = [], htr = null, people = [], preview = false, script = null, youtube = '' }) {
+export default function ProjectView({ initial, role, templateUrl, jobs = [], htr = null, people = [], preview = false, script = null, youtube = '', clientView = 'materials' }) {
   const htrEnabled = !!htr?.connected;
   const [p, setP] = useState(initial);
   const [toast, say] = useToast();
@@ -42,11 +42,10 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
   const materials = materialsStage(p);
   const done = ITEMS.filter((i) => ['submitted', 'approved'].includes(p.items[i].status)).length;
   const win = activeWindow(p);
-  // Client view: once all three steps are in and the project has moved past the checklist, the finished
-  // steps fold into one line at the bottom so the thing that needs them now (script, cut) is on top.
-  const checklistDone = ITEMS.every((i) => ['submitted', 'approved'].includes(p.items[i].status));
-  const folded = !admin && checklistDone && status !== 'waiting' && status !== 'submitted';
-  const [showChecklist, setShowChecklist] = useState(false);
+  // Client view: one phase per page. 'materials' is the checklist (current, or looked back on once done);
+  // 'video' is the Frame.io rounds. The script phases live on the script page.
+  const pastMaterials = !admin && status !== 'waiting' && status !== 'submitted';
+  const showChecklist = admin || clientView === 'materials';
   const checklist = (
     <div className="steps">
       <Item n={1} item="dossier" p={p} admin={admin} act={act}>
@@ -65,11 +64,12 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
     <Preview.Provider value={preview}>
       <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'nowrap' }}>
         <div style={{ minWidth: 0 }}>
-          <div className="eyebrow" style={{ marginBottom: 6 }}>{folded ? 'Your video' : 'Pre-production checklist'}</div>
+          <div className="eyebrow" style={{ marginBottom: 6 }}>{admin ? 'Pre-production checklist' : clientView === 'video' ? 'Your video' : 'Materials'}</div>
           <h1>{admin ? p.companyName : p.name}</h1>
           <p className="sub">
             {admin ? <>{p.name} · </> : null}
-            {status !== 'waiting' && status !== 'submitted' ? (admin ? STAGE[status].label : CLIENT_STAGE_TEXT[status])
+            {!admin && clientView === 'materials' && pastMaterials ? 'Done. This is what you sent us; nothing more is needed here.'
+              : status !== 'waiting' && status !== 'submitted' ? (admin ? STAGE[status].label : CLIENT_STAGE_TEXT[status])
               : materials === 'scripting' ? 'Client checklist approved and internal dossier complete. Ready for scripting.'
               : materials === 'internal' ? 'Client checklist approved. Complete the internal dossier below to move to scripting.'
               : materials === 'approved' ? 'Everything is approved. Thank you!'
@@ -79,7 +79,7 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
         </div>
         <span style={{ flex: 'none', marginTop: 8 }}><StatusPill status={status} forClient={!admin} /></span>
       </div>
-      {!admin && win && <ShotClock window={win.window} label={win.key === 'script' ? 'add your script edit requests' : win.key === 'v1' ? 'leave feedback on the first cut' : 'leave your final feedback'} />}
+      {!admin && clientView === 'video' && win && <ShotClock window={win.window} label={win.key === 'script' ? 'add your script edit requests' : win.key === 'v1' ? 'leave feedback on the first cut' : 'leave your final feedback'} />}
 
       {admin && <Overview p={p} jobs={jobs} htrEnabled={htrEnabled} />}
       {admin && (
@@ -91,32 +91,11 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
       {admin && <h2 className="section-title" style={{ marginTop: 32 }}>Client checklist</h2>}
       {admin && materials === 'waiting' && <p className="muted small" style={{ marginTop: -6 }}>The client normally completes these. If they sent materials another way, add them here yourself or mark a step as received outside the app. Nothing you add here emails the client.</p>}
 
-      {!folded && checklist}
-      {!admin && script && (
-        <section className="card step st-border-submitted" style={{ marginTop: 12 }}>
-          <header className="step-head">
-            <span className={`num ${script.approvedAt ? 'st-approved' : 'st-submitted'}`}>{script.approvedAt ? '✓' : 4}</span>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="step-title">Your script</div>
-              <div className="muted small">{script.approvedAt || p.script?.lockedAt ? 'Locked for filming.' : p.script?.requestsAt ? 'Your edit requests are in. We are working them into the script.' : p.script?.window && !win ? 'The review window has closed.' : 'Ready for your review. Leave comments on any paragraph, or approve it.'}</div>
-            </div>
-            <a className="btn primary" href={preview ? undefined : `/client-submission/youtube/p/${p.id}/script`}>{script.approvedAt || p.script?.lockedAt || p.script?.requestsAt ? 'Open script' : 'Review script'}</a>
-          </header>
-        </section>
+      {showChecklist && checklist}
+      {!admin && !pastMaterials && materials !== 'waiting' && (
+        <div className="phase-note" style={{ marginTop: 16 }}><b>Next: your script</b><span className="small">There is nothing more to do here. We will email you as soon as your script is ready to review.</span></div>
       )}
-      {!admin && <ClientProduction p={p} act={act} preview={preview} />}
-      {folded && (
-        <section className="card pad checklist-fold" style={{ marginTop: 24 }}>
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <div>
-              <div className="step-title"><span className="num st-approved" style={{ marginRight: 8 }}>✓</span>Pre-production checklist: done</div>
-              <div className="muted small">Sponsor dossier, brand materials and demo video are in. Nothing more needed from you here.</div>
-            </div>
-            <button className="linkbtn" onClick={() => setShowChecklist((v) => !v)}>{showChecklist ? 'Hide' : 'Show what you submitted'}</button>
-          </div>
-          {showChecklist && <div style={{ marginTop: 16 }}>{checklist}</div>}
-        </section>
-      )}
+      {!admin && clientView === 'video' && <ClientProduction p={p} act={act} preview={preview} />}
       {admin && <InternalDossier p={p} act={act} htr={htr} say={say} />}
       {admin && (
         <section className="card pad script-entry" id="script">
