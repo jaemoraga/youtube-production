@@ -663,7 +663,10 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
   const open = script.comments.filter((c) => c.status === 'open' && c.version === script.version);
   return (
     <>
-      <h1>{project.product} review script</h1>
+      <div className="title-row">
+        <h1>{project.product} review script</h1>
+        <Teammates projectId={projectId} deadline={win?.deadline} canInvite={!locked} />
+      </div>
       <p className="sub">
         {script.approvedAt ? <>You approved this script on <When at={script.approvedAt} />. It&apos;s locked for filming.</>
           : project.lockedAt ? 'Your edit requests have been worked in and the script is locked for filming.'
@@ -719,53 +722,94 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
           <button className="btn" style={{ marginTop: 8 }} disabled={!general.trim()} onClick={async () => { if (await addComment({ para: null, text: general })) setGeneral(''); }}>Add comment</button>
         </section>
       )}
-      {!locked && <Invite projectId={projectId} deadline={win?.deadline} />}
       <Earlier comments={script.comments} version={script.version} />
     </>
   );
 }
 
-// Bring a colleague into the review. Only addresses on the company's registered domain(s); each person signs
-// in with their own email and a code, so every comment is theirs.
-function Invite({ projectId, deadline }) {
+// Bring colleagues into the review. Only addresses on the company's registered domain(s); each person signs
+// in with their own email and a code, so every comment is theirs. A button at the top opens a modal that lists
+// who's been invited, who has signed in, and lets you resend an invite to anyone who hasn't.
+function Teammates({ projectId, deadline, canInvite }) {
+  const [open, setOpen] = useState(false);
   const [f, setF] = useState({ first: '', last: '', email: '' });
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
-  const [domains, setDomains] = useState(null);
-  useEffect(() => { api(`/api/projects/${projectId}/invite`).then((d) => setDomains(d.domains || [])).catch(() => setDomains([])); }, [projectId]);
-  const at = (domains || []).map((d) => `@${d}`).join(' or ');
-  const onDomain = !f.email.includes('@') || (domains || []).includes(f.email.trim().toLowerCase().split('@')[1]);
-  const send = async (e) => {
-    e.preventDefault(); setBusy(true); setMsg('');
+  const [data, setData] = useState(null);
+  const load = () => api(`/api/projects/${projectId}/invite`).then(setData).catch(() => setData({ domains: [], team: [] }));
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [projectId]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const esc = (e) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [open]);
+  const domains = data?.domains || [];
+  const team = data?.team || [];
+  const at = domains.map((d) => `@${d}`).join(' or ');
+  const onDomain = !f.email.includes('@') || domains.includes(f.email.trim().toLowerCase().split('@')[1]);
+  const invite = async (body, key) => {
+    setBusy(key); setMsg('');
     try {
-      const r = await api(`/api/projects/${projectId}/invite`, { method: 'POST', body: f });
-      setMsg(r.emailed ? `Invite sent to ${f.email}. They will sign in with a code and go straight to this script.` : `${f.email} can now sign in, but the invite email did not go out. Send them this page's link.`);
-      setF({ first: '', last: '', email: '' });
-    } catch (e2) { setMsg(e2.message); } finally { setBusy(false); }
+      const r = await api(`/api/projects/${projectId}/invite`, { method: 'POST', body });
+      setMsg(r.emailed ? `Invite ${body.resend ? 're-sent' : 'sent'} to ${body.email}. They sign in with a code and go straight to this script.` : `${body.email} can sign in, but the email did not go out. Send them this page's link.`);
+      if (!body.resend) setF({ first: '', last: '', email: '' });
+      await load();
+    } catch (e2) { setMsg(e2.message); } finally { setBusy(''); }
   };
-  if (domains === null) return null;
+  const others = team.filter((t) => !t.you).length;
   return (
-    <section className="card pad">
-      <div className="step-title">Invite a teammate to review</div>
-      {!domains.length ? (
-        <p className="muted small" style={{ margin: 0 }}>Your account has no company email domain registered. To add a teammate, contact Hotel Tech Report.</p>
-      ) : (
-        <>
-          <p className="muted small" style={{ marginTop: 0 }}>Invites must use a company email address ending in <b>{at}</b>. Each teammate signs in with their own email and a one-time code, so every comment shows who wrote it.{deadline ? <> Their comments count until <When at={deadline} />.</> : null} For anyone outside your company, such as an agency, contact Hotel Tech Report.</p>
-          <form onSubmit={send}>
-            <div className="row" style={{ flexWrap: 'nowrap' }}>
-              <input type="text" placeholder="First name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} required />
-              <input type="text" placeholder="Last name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} required />
+    <>
+      <button className="btn" onClick={() => { setMsg(''); setOpen(true); }}>Teammates{others ? ` (${others})` : ''}{canInvite ? ' · Invite' : ''}</button>
+      {open && (
+        <div className="modal-back" onClick={(e) => e.target === e.currentTarget && setOpen(false)}>
+          <section className="card pad modal" role="dialog" aria-modal="true" aria-label="Teammates">
+            <div className="modal-head">
+              <div className="step-title" style={{ margin: 0 }}>Teammates</div>
+              <button className="btn" onClick={() => setOpen(false)} aria-label="Close">Close</button>
             </div>
-            <input type="email" placeholder={`name@${domains[0]}`} style={{ marginTop: 8 }} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required />
-            {!onDomain && <div className="small" style={{ color: 'var(--err)', marginTop: 4 }}>Use an address ending in {at}.</div>}
-            <div className="row" style={{ marginTop: 8 }}>
-              <button className="btn" disabled={busy || !onDomain}>{busy ? 'Sending…' : 'Send invite'}</button>
-              {msg && <span className="small">{msg}</span>}
-            </div>
-          </form>
-        </>
+            {!team.length ? <p className="muted small">No one yet.</p> : (
+              <ul className="team-list">
+                {team.map((t) => (
+                  <li key={t.email}>
+                    <div>
+                      <div>{t.name}{t.you ? <span className="muted"> (you)</span> : null}</div>
+                      <div className="muted small">{t.email}</div>
+                      <div className="muted small">
+                        {t.lastLoginAt ? <>Last signed in <When at={t.lastLoginAt} /></>
+                          : <>Invited{t.invitedAt ? <> <When at={t.invitedAt} /></> : null}{t.invitedBy ? ` by ${t.invitedBy}` : ''}</>}
+                      </div>
+                    </div>
+                    {t.lastLoginAt ? <span className="pill st-approved">Signed in</span>
+                      : (
+                        <div className="row" style={{ flexWrap: 'nowrap' }}>
+                          <span className="pill st-waiting">Not signed in</span>
+                          {canInvite && <button className="btn" disabled={!!busy} onClick={() => invite({ first: t.first || t.name, last: t.last || '-', email: t.email, resend: true }, t.email)}>{busy === t.email ? 'Sending…' : 'Resend'}</button>}
+                        </div>
+                      )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {msg && <div className="notice" style={{ marginBottom: 12, border: "1px solid var(--border)" }}>{msg}</div>}
+            {!canInvite ? <p className="muted small" style={{ margin: 0 }}>The review is closed, so new invites are off.</p>
+              : !domains.length ? <p className="muted small" style={{ margin: 0 }}>Your account has no company email domain registered. To add a teammate, contact Hotel Tech Report.</p>
+              : (
+                <form onSubmit={(e) => { e.preventDefault(); invite(f, 'new'); }}>
+                  <div className="step-title">Invite a teammate</div>
+                  <p className="muted small" style={{ marginTop: 0 }}>Use a company email ending in <b>{at}</b>. Each teammate signs in with their own email and a one-time code, so every comment shows who wrote it.{deadline ? <> Comments count until <When at={deadline} />.</> : null} For anyone outside your company, such as an agency, contact Hotel Tech Report.</p>
+                  <div className="row" style={{ flexWrap: 'nowrap' }}>
+                    <input type="text" placeholder="First name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} required />
+                    <input type="text" placeholder="Last name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} required />
+                  </div>
+                  <input type="email" placeholder={`name@${domains[0]}`} style={{ marginTop: 8 }} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required />
+                  {!onDomain && <div className="small" style={{ color: 'var(--err)', marginTop: 4 }}>Use an address ending in {at}.</div>}
+                  <button className="btn primary" style={{ marginTop: 8 }} disabled={!!busy || !onDomain}>{busy === 'new' ? 'Sending…' : 'Send invite'}</button>
+                </form>
+              )}
+          </section>
+        </div>
       )}
-    </section>
+    </>
   );
 }

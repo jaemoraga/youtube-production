@@ -47,3 +47,18 @@ test('only portal project paths are accepted as a place to return to after sign-
   assert.equal(safeNext('//evil.example'), null);
   assert.equal(safeNext('/admin'), null);
 });
+
+test('team list shows who was invited and who has signed in; resending to a teammate skips the domain rule', async () => {
+  await saveCompanies([{ slug: 'jonas', name: 'Jonas', domains: ['jonashospitality.com'], contacts: [] }]);
+  const by = { email: 'lead@jonashospitality.com', name: 'Lead' };
+  await U.inviteClientContact('jonas', { email: 'pr@agency.io', first: 'Pat', last: 'Lee' }, { by, projectId: 'p1', purpose: 'script' }); // added by HTR
+  const { user } = await U.inviteClientContact('jonas', { email: 'kim@jonashospitality.com', first: 'Kim', last: 'Ng' }, { by, projectId: 'p1', purpose: 'script', companyDomainOnly: true });
+  await U.touchLogin(user);
+  const team = await U.companyTeam('jonas');
+  assert.equal(team.find((t) => t.email === 'kim@jonashospitality.com').invitedBy, 'Lead');
+  assert.ok(team.find((t) => t.email === 'kim@jonashospitality.com').lastLoginAt);
+  assert.equal(team.find((t) => t.email === 'pr@agency.io').lastLoginAt, null);
+  // The client can resend to the agency person HTR already added, but still can't add a new outside address.
+  await U.inviteClientContact('jonas', { email: 'pr@agency.io', first: 'Pat', last: 'Lee' }, { by, projectId: 'p1', purpose: 'script', companyDomainOnly: true });
+  await assert.rejects(U.inviteClientContact('jonas', { email: 'new@agency.io', first: 'N', last: 'A' }, { by, projectId: 'p1', purpose: 'script', companyDomainOnly: true }), /@jonashospitality\.com/);
+});
