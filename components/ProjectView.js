@@ -100,7 +100,7 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
               <div className="step-title">Your script</div>
               <div className="muted small">{script.approvedAt || p.script?.lockedAt ? 'Locked for filming.' : p.script?.requestsAt ? 'Your edit requests are in. We are working them into the script.' : p.script?.window && !win ? 'The review window has closed.' : 'Ready for your review. Leave comments on any paragraph, or approve it.'}</div>
             </div>
-            <a className="btn primary" href={preview ? undefined : `/client-submission/youtube/p/${p.id}/script`}>{script.approvedAt || p.script?.lockedAt || p.script?.requestsAt ? 'Open script' : 'Review script'}</a>
+            <a className="btn primary" href={preview ? `/admin/projects/${p.id}/preview/script` : `/client-submission/youtube/p/${p.id}/script`}>{script.approvedAt || p.script?.lockedAt || p.script?.requestsAt ? 'Open script' : 'Review script'}</a>
           </header>
         </section>
       )}
