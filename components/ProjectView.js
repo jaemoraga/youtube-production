@@ -42,12 +42,30 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
   const materials = materialsStage(p);
   const done = ITEMS.filter((i) => ['submitted', 'approved'].includes(p.items[i].status)).length;
   const win = activeWindow(p);
+  // Client view: once all three steps are in and the project has moved past the checklist, the finished
+  // steps fold into one line at the bottom so the thing that needs them now (script, cut) is on top.
+  const checklistDone = ITEMS.every((i) => ['submitted', 'approved'].includes(p.items[i].status));
+  const folded = !admin && checklistDone && status !== 'waiting' && status !== 'submitted';
+  const [showChecklist, setShowChecklist] = useState(false);
+  const checklist = (
+    <div className="steps">
+      <Item n={1} item="dossier" p={p} admin={admin} act={act}>
+        <Dossier p={p} admin={admin} act={act} templateUrl={templateUrl} />
+      </Item>
+      <Item n={2} item="assets" p={p} admin={admin} act={act}>
+        <Assets p={p} admin={admin} act={act} say={say} />
+      </Item>
+      <Item n={3} item="video" p={p} admin={admin} act={act}>
+        <Video p={p} admin={admin} act={act} reload={reload} say={say} jobs={jobs} />
+      </Item>
+    </div>
+  );
 
   return (
     <Preview.Provider value={preview}>
       <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'nowrap' }}>
         <div style={{ minWidth: 0 }}>
-          <div className="eyebrow" style={{ marginBottom: 6 }}>Pre-production checklist</div>
+          <div className="eyebrow" style={{ marginBottom: 6 }}>{folded ? 'Your video' : 'Pre-production checklist'}</div>
           <h1>{admin ? p.companyName : p.name}</h1>
           <p className="sub">
             {admin ? <>{p.name} · </> : null}
@@ -73,17 +91,7 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
       {admin && <h2 className="section-title" style={{ marginTop: 32 }}>Client checklist</h2>}
       {admin && materials === 'waiting' && <p className="muted small" style={{ marginTop: -6 }}>The client normally completes these. If they sent materials another way, add them here yourself or mark a step as received outside the app. Nothing you add here emails the client.</p>}
 
-      <div className="steps">
-        <Item n={1} item="dossier" p={p} admin={admin} act={act}>
-          <Dossier p={p} admin={admin} act={act} templateUrl={templateUrl} />
-        </Item>
-        <Item n={2} item="assets" p={p} admin={admin} act={act}>
-          <Assets p={p} admin={admin} act={act} say={say} />
-        </Item>
-        <Item n={3} item="video" p={p} admin={admin} act={act}>
-          <Video p={p} admin={admin} act={act} reload={reload} say={say} jobs={jobs} />
-        </Item>
-      </div>
+      {!folded && checklist}
       {!admin && script && (
         <section className="card step st-border-submitted" style={{ marginTop: 12 }}>
           <header className="step-head">
@@ -97,6 +105,18 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
         </section>
       )}
       {!admin && <ClientProduction p={p} act={act} preview={preview} />}
+      {folded && (
+        <section className="card pad checklist-fold" style={{ marginTop: 24 }}>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <div>
+              <div className="step-title"><span className="num st-approved" style={{ marginRight: 8 }}>✓</span>Pre-production checklist: done</div>
+              <div className="muted small">Sponsor dossier, brand materials and demo video are in. Nothing more needed from you here.</div>
+            </div>
+            <button className="linkbtn" onClick={() => setShowChecklist((v) => !v)}>{showChecklist ? 'Hide' : 'Show what you submitted'}</button>
+          </div>
+          {showChecklist && <div style={{ marginTop: 16 }}>{checklist}</div>}
+        </section>
+      )}
       {admin && <InternalDossier p={p} act={act} htr={htr} say={say} />}
       {admin && (
         <section className="card pad script-entry" id="script">

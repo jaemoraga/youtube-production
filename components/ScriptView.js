@@ -584,8 +584,9 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
       <p className="sub">
         {script.approvedAt ? <>You approved this script on <When at={script.approvedAt} />. It&apos;s locked for filming.</>
           : project.lockedAt ? 'Your edit requests have been worked in and the script is locked for filming.'
-            : closed ? 'The review window for this script has closed. We are moving ahead with the script as it stands.'
-              : script.submittedAt ? 'Your edit requests are in. We are working them into the script and will reply to each one.'
+            : script.submittedAt ? 'Your edit requests are in. We are working them into the script and will reply to each one.'
+              : closed && script.comments.length ? 'The review window has closed and your comments came in with it. We are working them into the script and will reply to each one.'
+                : closed ? 'The review window for this script has closed. We are moving ahead with the script as it stands.'
                 : <>Read it through, then click Comment under any paragraph you would like changed. Highlight a phrase first to point at it exactly. Comments save as you go, and anyone on your team can add theirs{win?.deadline ? <> until <When at={win.deadline} /></> : ''}. Everything saved by then comes to us automatically. If your team finishes early, click We&apos;re finished; if the script is good to film, approve it.</>}
       </p>
       {!locked && win && <ShotClock window={win} label="add your script edit requests" />}
