@@ -457,7 +457,7 @@ function Thread({ c, admin, onRemove }) {
     <div className="msg script-comment">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="small"><b>{c.by?.name || 'Client'}</b>{admin && c.by?.email ? <span className="muted"> ({c.by.email})</span> : null} <span className="muted">· <When at={c.at} /></span></span>
-        <span className={`pill ${cls}`}>{!admin && c.status === 'open' ? 'Sent to Hotel Tech Report' : label}</span>
+        <span className={`pill ${cls}`}>{!admin && c.status === 'open' ? 'Saved' : label}</span>
       </div>
       {c.quote && <blockquote>{c.quote}</blockquote>}
       <div className="msg-text">{c.text}</div>
@@ -468,49 +468,132 @@ function Thread({ c, admin, onRemove }) {
   );
 }
 
+// The script on the left, its comments in a stream on the right (like Google Docs). Commented text is
+// highlighted with a number; the same number heads the comment on the right. Clicking either side
+// brings the other into view. Adding a comment happens in the right column, so the script never moves.
 function Paragraphs({ text, comments, version, admin, onComment, onRemove, locked, draftKey = null }) {
   const [at, setAtState] = useState(null);
   const [draft, setDraftState] = useState('');
   const [quote, setQuoteState] = useState('');
+  const [active, setActive] = useState(null);
+  const [pick, setPick] = useState(null); // a text selection waiting for "Comment": { para, quote, top }
+  const docRef = useRef(null);
+  const railRef = useRef(null);
   // A half-written comment is kept in this browser, so a reload or a closed tab does not lose it.
   const keep = (a, d, q) => { if (draftKey) local.set(draftKey, a === null ? null : { at: a, draft: d, quote: q }); };
   const setAt = (a) => { setAtState(a); keep(a, a === null ? '' : draft, a === null ? '' : quote); };
   const setDraft = (d) => { setDraftState(d); keep(at, d, quote); };
-  const setQuote = (q) => { setQuoteState(q); keep(at, draft, q); };
   useEffect(() => {
     if (!draftKey) return;
     const d = local.get(draftKey, null);
     if (d && Number.isInteger(d.at) && d.at < paragraphsOf(text).length) { setAtState(d.at); setDraftState(d.draft || ''); setQuoteState(d.quote || ''); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey]);
-  const startComment = (i) => {
-    const sel = typeof window !== 'undefined' ? String(window.getSelection() || '').trim() : '';
-    const q = sel && paragraphsOf(text)[i].includes(sel) ? sel.slice(0, 600) : '';
-    setQuoteState(q); setDraftState(''); setAtState(i); keep(i, '', q);
+
+  const paras = paragraphsOf(text);
+  const canComment = !!onComment && !locked;
+  // This version's comments, numbered in script order (comments on the whole script last).
+  const list = comments.filter((c) => c.version === version)
+    .sort((x, y) => (x.para ?? 1e9) - (y.para ?? 1e9) || String(x.at).localeCompare(String(y.at)));
+  const num = Object.fromEntries(list.map((c, i) => [c.id, i + 1]));
+
+  const startComment = (i, q = '') => {
+    setPick(null);
+    setQuoteState(q); setDraftState(''); setAtState(i); setActive(null); keep(i, '', q);
+    if (typeof window !== 'undefined') window.getSelection()?.removeAllRanges();
+    requestAnimationFrame(() => { if (railRef.current) railRef.current.scrollTop = 0; const box = railRef.current?.querySelector('.rail-new'); box?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); box?.querySelector('textarea')?.focus({ preventScroll: true }); });
   };
+  // Select text in a paragraph and a Comment button appears beside it.
+  const onMouseUp = () => {
+    if (!canComment) return;
+    const sel = window.getSelection();
+    const q = String(sel || '').trim();
+    if (!q || !sel.rangeCount) { setPick(null); return; }
+    const node = sel.anchorNode?.parentElement?.closest('[data-para]');
+    const i = node ? Number(node.dataset.para) : null;
+    if (i === null || HEADING.test(paras[i]) || !paras[i].includes(q)) { setPick(null); return; }
+    const r = sel.getRangeAt(0).getBoundingClientRect();
+    const box = docRef.current.getBoundingClientRect();
+    setPick({ para: i, quote: q.slice(0, 600), top: r.top - box.top });
+  };
+  // Click a highlight: show its comment on the right. Click a comment: show its text on the left.
+  const focusComment = (id) => {
+    setActive(id);
+    railRef.current?.querySelector(`[data-cid="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+  const focusText = (c) => {
+    setActive(c.id);
+    if (c.para === null) return;
+    const el = docRef.current?.querySelector(`[data-para="${c.para}"]`);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.top < 80 || r.bottom > window.innerHeight) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
+
+  // A paragraph with each comment's quote highlighted and numbered; a comment without a quote numbers the paragraph.
+  const render = (p, i) => {
+    const mine = list.filter((c) => c.para === i);
+    if (HEADING.test(p)) return p.replace(/[\[\]]/g, '');
+    const spans = [];
+    for (const c of mine) {
+      const q = c.quote && p.indexOf(c.quote);
+      if (c.quote && q >= 0 && !spans.some((x) => q < x.end && q + c.quote.length > x.start)) spans.push({ start: q, end: q + c.quote.length, c });
+    }
+    spans.sort((x, y) => x.start - y.start);
+    const out = []; let pos = 0;
+    for (const x of spans) {
+      if (x.start > pos) out.push(p.slice(pos, x.start));
+      out.push(<mark key={x.c.id} className={`doc-hl${active === x.c.id ? ' on' : ''}`} onClick={() => focusComment(x.c.id)}>{p.slice(x.start, x.end)}<sup className="doc-n">{num[x.c.id]}</sup></mark>);
+      pos = x.end;
+    }
+    out.push(p.slice(pos));
+    // Comments whose quote isn't marked in the text get their number at the end of the paragraph.
+    for (const c of mine.filter((m) => !spans.some((x) => x.c.id === m.id))) out.push(<sup key={c.id} className={`doc-n solo${active === c.id ? ' on' : ''}`} onClick={() => focusComment(c.id)}>{num[c.id]}</sup>);
+    return out;
+  };
+
   return (
-    <div className="script-body">
-      {paragraphsOf(text).map((p, i) => {
-        const mine = comments.filter((c) => c.version === version && c.para === i);
-        return (
-          <div key={i} className={`script-para${mine.length ? ' has' : ''}${HEADING.test(p) ? ' head' : ''}`}>
-            <p>{HEADING.test(p) ? p.replace(/[\[\]]/g, '') : p}</p>
-            {onComment && !locked && at !== i && !HEADING.test(p) && <button className="linkbtn script-add" onClick={() => startComment(i)}>Comment</button>}
-            {at === i && (
-              <div className="script-new">
-                {quote && <blockquote>{quote}</blockquote>}
-                <textarea autoFocus rows={3} placeholder="What should change here, and why?" value={draft} onChange={(e) => setDraft(e.target.value)} />
-                <div className="row">
-                  <button className="btn primary" disabled={!draft.trim()} onClick={async () => { if (await onComment({ para: i, quote, text: draft })) setAt(null); }}>Add comment</button>
-                  <button className="linkbtn" onClick={() => setAt(null)}>Cancel</button>
-                </div>
-              </div>
-            )}
-            {mine.map((c) => <Thread key={c.id} c={c} admin={admin} onRemove={onRemove} />)}
+    <div className="doc-review">
+      <div className="doc-col script-body" ref={docRef} onMouseUp={onMouseUp}>
+        {paras.map((p, i) => {
+          const has = list.some((c) => c.para === i);
+          const on = (active && list.find((c) => c.id === active)?.para === i) || at === i;
+          return (
+            <div key={i} data-para={i} className={`script-para${has ? ' has' : ''}${on ? ' on' : ''}${HEADING.test(p) ? ' head' : ''}`}>
+              <p>{render(p, i)}</p>
+              {canComment && !HEADING.test(p) && <button className="doc-add" title="Comment on this paragraph" aria-label="Comment on this paragraph" onMouseDown={(e) => e.preventDefault()} onClick={() => startComment(i)}>+</button>}
+            </div>
+          );
+        })}
+        {pick && <button className="btn primary doc-pick" style={{ top: pick.top }} onMouseDown={(e) => e.preventDefault()} onClick={() => startComment(pick.para, pick.quote)}>Comment</button>}
+      </div>
+      <aside className="doc-rail" ref={railRef}>
+        <div className="doc-rail-head">
+          <span className="step-title" style={{ margin: 0 }}>Comments</span>
+          <span className="muted small">{list.length ? list.length : 'None yet'}</span>
+        </div>
+        {at !== null && (
+          <div className="rail-new card pad">
+            <div className="small muted">New comment on paragraph {at + 1}</div>
+            <blockquote>{quote || (paras[at] || '').slice(0, 140) + ((paras[at] || '').length > 140 ? '…' : '')}</blockquote>
+            <textarea rows={3} placeholder="What should change here, and why?" value={draft} onChange={(e) => setDraft(e.target.value)} />
+            <div className="row">
+              <button className="btn primary" disabled={!draft.trim()} onClick={async () => { if (await onComment({ para: at, quote, text: draft })) setAt(null); }}>Add comment</button>
+              <button className="linkbtn" onClick={() => setAt(null)}>Cancel</button>
+            </div>
           </div>
-        );
-      })}
-      {comments.filter((c) => c.version === version && c.para === null).map((c) => <Thread key={c.id} c={c} admin={admin} onRemove={onRemove} />)}
+        )}
+        {!list.length && at === null && <p className="muted small" style={{ margin: '4px 2px' }}>{canComment ? 'Highlight any text in the script and click Comment, or hover a paragraph and click + Comment.' : 'No comments on this version.'}</p>}
+        {list.map((c) => (
+          <div key={c.id} data-cid={c.id} className={`doc-card${active === c.id ? ' on' : ''}`} onClick={() => focusText(c)}>
+            <span className="doc-badge">{num[c.id]}</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              {c.para === null && <div className="small muted">On the whole script</div>}
+              <Thread c={c} admin={admin} onRemove={onRemove} />
+            </div>
+          </div>
+        ))}
+      </aside>
     </div>
   );
 }
@@ -587,7 +670,7 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
             : script.submittedAt ? 'Your edit requests are in. We are working them into the script and will reply to each one.'
               : closed && script.comments.length ? 'The review window has closed and your comments came in with it. We are working them into the script and will reply to each one.'
                 : closed ? 'The review window for this script has closed. We are moving ahead with the script as it stands.'
-                : <>Read it through, then click Comment under any paragraph you would like changed. Highlight a phrase first to point at it exactly. Comments save as you go, and anyone on your team can add theirs{win?.deadline ? <> until <When at={win.deadline} /></> : ''}. Everything saved by then comes to us automatically. If your team finishes early, click We&apos;re finished; if the script is good to film, approve it.</>}
+                : <>Read it through. To suggest a change, highlight the words and click Comment, or hover a paragraph and click + Comment. Your comments appear on the right and save as you go, and anyone on your team can add theirs{win?.deadline ? <> until <When at={win.deadline} /></> : ''}. Everything saved by then comes to us automatically. If your team finishes early, click We&apos;re finished; if the script is good to film, approve it.</>}
       </p>
       {!locked && win && <ShotClock window={win} label="add your script edit requests" />}
       {!locked && (
