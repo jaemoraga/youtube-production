@@ -670,7 +670,7 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
             : script.submittedAt ? 'Your edit requests are in. We are working them into the script and will reply to each one.'
               : closed && script.comments.length ? 'The review window has closed and your comments came in with it. We are working them into the script and will reply to each one.'
                 : closed ? 'The review window for this script has closed. We are moving ahead with the script as it stands.'
-                : <>Read it through. To suggest a change, highlight the words and click Comment, or hover a paragraph and click + Comment. Your comments appear on the right and save as you go, and anyone on your team can add theirs{win?.deadline ? <> until <When at={win.deadline} /></> : ''}. Everything saved by then comes to us automatically. If your team finishes early, click We&apos;re finished; if the script is good to film, approve it.</>}
+                : <>Read it through. To suggest a change, highlight the words and click Comment. Comments save as you go, and anyone on your team can add theirs{win?.deadline ? <> until <When at={win.deadline} /></> : ''}. When you are done, click <b>Complete review</b>.</>}
       </p>
       {!locked && win && <ShotClock window={win} label="add your script edit requests" />}
       {!locked && (
@@ -680,8 +680,9 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
               : open.length ? `${open.length} ${open.length === 1 ? 'comment' : 'comments'} saved. ${open.length === 1 ? 'It comes' : 'They come'} to us automatically when the review closes.` : 'No comments yet.'}
           </div>
           <div className="row">
-            <button className="btn primary" disabled={!!busy || !open.length || !!script.submittedAt} onClick={() => window.confirm('Is your whole team finished? This sends every saved comment now and closes the review for everyone at your company. If anyone else still wants to comment, wait: everything saved by the deadline is sent automatically.') && run('submit', { type: 'submit' }, 'Edits sent')}>We&apos;re finished: send our edits</button>
-            <button className="btn ok" disabled={!!busy || open.length > 0} title={open.length ? 'Send or remove your comments first' : ''} onClick={() => window.confirm('Approve this script for filming? You won\'t be able to comment afterwards.') && run('approve', { type: 'approve' }, 'Script approved. Thank you!')}>Approve script</button>
+            {open.length > 0
+              ? <button className="btn primary" disabled={!!busy || !!script.submittedAt} onClick={() => window.confirm(`Send your team's ${open.length === 1 ? 'comment' : `${open.length} comments`} to Hotel Tech Report?\n\nThis completes the review for everyone at your company. If a teammate still wants to comment, wait: everything saved by the deadline is sent automatically.`) && run('submit', { type: 'submit' }, 'Review complete. Your comments are with us.')}>Complete review: send {open.length === 1 ? '1 comment' : `${open.length} comments`}</button>
+              : <button className="btn primary" disabled={!!busy} onClick={() => window.confirm('No changes needed? This approves the script as written and locks it for filming.') && run('approve', { type: 'approve' }, 'Script approved. Thank you!')}>Complete review: approve script</button>}
           </div>
         </section>
       )}
