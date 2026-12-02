@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import ProjectView from '@/components/ProjectView.js';
 import { DOSSIER_TEMPLATE_URL } from '@/lib/config.js';
 import { forRole, getProject } from '@/lib/projects.js';
+import { forClient, getScript } from '@/lib/script.js';
 import { requirePage } from '@/lib/session.js';
 
 export const dynamic = 'force-dynamic';
@@ -13,6 +14,7 @@ export default async function ClientPreview({ params }) {
   const { id } = await params;
   const p = await getProject(id);
   if (!p) notFound();
+  const sc = forClient(await getScript(p.id).catch(() => null));
   return (
     <>
       <div className="preview-banner">
@@ -28,7 +30,7 @@ export default async function ClientPreview({ params }) {
           <span className="linkbtn" aria-disabled="true">Sign out</span>
         </header>
         <fieldset disabled className="preview-lock">
-          <ProjectView initial={forRole(p, 'client')} role="client" templateUrl={DOSSIER_TEMPLATE_URL} preview />
+          <ProjectView initial={forRole(p, 'client')} role="client" templateUrl={DOSSIER_TEMPLATE_URL} script={sc && { approvedAt: sc.approvedAt }} preview />
         </fieldset>
       </div>
     </>

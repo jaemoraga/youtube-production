@@ -29,7 +29,10 @@ const STATUS = {
   drafted: ['Drafted, not sent to the client', 'st-changes'],
 };
 
-export default function ScriptView({ projectId, project, role, initial, ai = null, suggestedWebsite = '', window: initialWindow = null }) {
+const PREVIEW_MSG = 'Preview only: nothing is saved or sent.';
+
+// preview: the admin "client view" of the script page. Everything renders as the client sees it; nothing is saved or sent.
+export default function ScriptView({ projectId, project, role, initial, ai = null, suggestedWebsite = '', window: initialWindow = null, preview = false }) {
   const admin = role === 'admin';
   const [script, setScript] = useState(initial);
   const [win, setWin] = useState(initialWindow);
@@ -39,6 +42,7 @@ export default function ScriptView({ projectId, project, role, initial, ai = nul
   const url = `/api/projects/${projectId}/script`;
 
   const post = async (body, ok) => {
+    if (preview) { say(PREVIEW_MSG); return null; }
     setProblem('');
     try {
       const d = await api(url, { method: 'POST', body });
@@ -107,7 +111,7 @@ export default function ScriptView({ projectId, project, role, initial, ai = nul
     <div className="script-stack">
       {admin
         ? <AdminScript {...{ script, project, ai, busy, setBusy, post, writeAll, say, suggestedWebsite, projectId, note, win }} />
-        : <ClientScript {...{ script, setScript, projectId, url, project, busy, setBusy, post, say, win }} />}
+        : <ClientScript {...{ script, setScript, projectId, url, project, busy, setBusy, post, say, win, preview }} />}
       {problem && <div className="callout script-problem"><b>That didn&apos;t work.</b> {problem}</div>}
       {toast}
     </div>
@@ -610,7 +614,7 @@ function Earlier({ comments, version, admin }) {
 }
 
 // ---------------------------------------------------------------- client
-function ClientScript({ script, setScript, projectId, url, project, busy, setBusy, post, say, win }) {
+function ClientScript({ script, setScript, projectId, url, project, busy, setBusy, post, say, win, preview }) {
   const KEY = `htr-script-${projectId}`;
   const [general, setGeneralState] = useState('');
   const setGeneral = (t) => { setGeneralState(t); local.set(`${KEY}-general`, t || null); };
@@ -622,7 +626,7 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
   const flushing = useRef(false);
   const saveOutbox = (list) => { local.set(`${KEY}-outbox`, list.length ? list : null); setOutbox(list); };
   const flush = async () => {
-    if (flushing.current) return;
+    if (preview || flushing.current) return;
     flushing.current = true;
     try {
       for (const c of local.get(`${KEY}-outbox`, [])) {
@@ -649,6 +653,7 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [KEY]);
   const addComment = async (c) => {
+    if (preview) { say(PREVIEW_MSG); return false; }
     saveOutbox([...local.get(`${KEY}-outbox`, []), { ...c, cid: newId(), savedAt: new Date().toISOString() }]);
     await flush();
     const left = local.get(`${KEY}-outbox`, []).length;
@@ -665,7 +670,7 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
     <>
       <div className="title-row">
         <h1>{project.product} review script</h1>
-        <Teammates projectId={projectId} deadline={win?.deadline} canInvite={!locked} />
+        <Teammates projectId={projectId} deadline={win?.deadline} canInvite={!locked} preview={preview} say={say} />
       </div>
       <p className="sub">
         {script.approvedAt ? <>You approved this script on <When at={script.approvedAt} />. It&apos;s locked for filming.</>
@@ -730,7 +735,7 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
 // Bring colleagues into the review. Only addresses on the company's registered domain(s); each person signs
 // in with their own email and a code, so every comment is theirs. A button at the top opens a modal that lists
 // who's been invited, who has signed in, and lets you resend an invite to anyone who hasn't.
-function Teammates({ projectId, deadline, canInvite }) {
+function Teammates({ projectId, deadline, canInvite, preview = false, say }) {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ first: '', last: '', email: '' });
   const [busy, setBusy] = useState('');
@@ -749,6 +754,7 @@ function Teammates({ projectId, deadline, canInvite }) {
   const at = domains.map((d) => `@${d}`).join(' or ');
   const onDomain = !f.email.includes('@') || domains.includes(f.email.trim().toLowerCase().split('@')[1]);
   const invite = async (body, key) => {
+    if (preview) { setMsg(PREVIEW_MSG); say?.(PREVIEW_MSG); return; }
     setBusy(key); setMsg('');
     try {
       const r = await api(`/api/projects/${projectId}/invite`, { method: 'POST', body });
