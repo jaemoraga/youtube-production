@@ -19,7 +19,7 @@ export default async function AdminScript({ params }) {
   const blocker = script ? null : await readiness(p);
   const product = script?.product || p.internal?.htr?.name || p.companyName;
   return (
-    <div className="wrap">
+    <div className="wrap doc-wide">
       <header className="top"><Brand /><div className="row"><a className="linkbtn" href={`/admin/projects/${p.id}`}>← {p.companyName}</a><a className="linkbtn" href="/admin">All projects</a></div></header>
       <h1>{product}: script</h1>
       <p className="sub">{p.name}</p>

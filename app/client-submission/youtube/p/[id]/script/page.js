@@ -17,7 +17,7 @@ export default async function ClientScript({ params }) {
   const script = forClient(await getScript(p.id));
   await recordVisit(p.id, { email: s.e, page: 'script page' }).catch(() => null);
   return (
-    <div className="wrap">
+    <div className="wrap doc-wide">
       <TopBar label={p.companyName} home="/client-submission/youtube" />
       <a className="linkbtn" href={`/client-submission/youtube/p/${p.id}`} style={{ marginLeft: -6 }}>← {p.name}</a>
       <ScriptView projectId={p.id} role="client" initial={script} project={{ product: script?.product || p.companyName, lockedAt: p.script?.lockedAt || null }} window={p.script?.window ? { deadline: p.script.window.deadline, closedAt: p.script.window.closedAt } : null} />
