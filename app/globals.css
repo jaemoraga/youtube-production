@@ -40,7 +40,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 40px 0 12px; }
 .linkbtn { background: none; border: 0; text-decoration: none; padding: 4px 6px; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; border-radius: 6px; }
 .linkbtn:hover { color: var(--text); background: var(--border); }
 
-input[type=text], input[type=password], input[type=date], textarea, select {
+input[type=text], input[type=email], input[type=password], input[type=date], textarea, select {
   width: 100%; font: inherit; font-size: 14px; color: var(--text); background: var(--surface);
   border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px; }
 textarea { min-height: 64px; resize: vertical; }
@@ -494,3 +494,12 @@ mark.doc-hl.on { background: #ffd84d; }
   .doc-add { right: 0; }
 }
 .card:has(> .doc-review), .card:has(> .doc-review) { overflow: visible; }
+
+/* Teammates modal (client script page) */
+.modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px; z-index: 50; overflow-y: auto; }
+.modal { width: 100%; max-width: 560px; }
+.modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.team-list { list-style: none; padding: 0; margin: 0 0 16px; border-top: 1px solid var(--border); }
+.team-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.team-list input[type=email], .modal input[type=email] { width: 100%; }
+.title-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
