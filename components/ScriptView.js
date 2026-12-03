@@ -3,6 +3,7 @@
 // role="client": read the approved script, comment on any paragraph, send feedback or approve.
 import { useEffect, useRef, useState } from 'react';
 import { diffStats, wordDiff } from '@/lib/diff.js';
+import { notesFor } from '@/lib/script-config.js';
 import { windowOpen } from '@/lib/stages.js';
 import { ShotClock } from './Production.js';
 import { api, download, useToast } from './ui.js';
@@ -126,6 +127,7 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
   const steps = script?.steps || [];
   const done = steps.filter((s) => s.status === 'done').length;
   const v = script?.versions?.[script.versions.length - 1] || null;
+  const notes = v ? notesFor(script.versions, v.n) : null;
   const run = async (key, body, ok) => { setBusy(key); const d = await post(body, ok); setBusy(''); return d; };
   // Asks for the product name each time: a vendor with several products must be scripted by product.
   const regenerate = async () => {
@@ -262,7 +264,7 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
                 {editing === null && !script.client?.approvedAt && <button className="btn" onClick={() => setEditing(v.text)}>Edit</button>}
                 <button className="btn" onClick={async () => { await navigator.clipboard.writeText(v.text); say('Copied'); }}>Copy</button>
                 <button className="btn" onClick={() => download(`${project.fileStem} script v${v.n}.txt`, new Blob([v.text], { type: 'text/plain' }))}>TXT</button>
-                <button className="btn" onClick={() => docx(project, v)}>Word</button>
+                <button className="btn" onClick={() => docx(project, v, notes)}>Word</button>
               </div>
             </div>
             {editing !== null ? (
@@ -277,10 +279,10 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
             ) : <Paragraphs text={v.text} comments={script.comments} version={v.n} admin />}
           </section>
 
-          {v.editorNotes && (
+          {notes && (
             <details className="card pad script-how">
-              <summary>Editor directions <span className="muted">· for your video editor, never shown to the client</span></summary>
-              <pre className="script-notes">{v.editorNotes}</pre>
+              <summary>Editor directions <span className="muted">· for your video editor, never shown to the client{notes.from !== v.n ? ` · written with version ${notes.from}; check timestamps against the edits since` : ''}</span></summary>
+              <pre className="script-notes">{notes.text}</pre>
             </details>
           )}
 
@@ -440,7 +442,7 @@ function Versions({ script, show = (t) => t }) {
   );
 }
 
-async function docx(project, v) {
+async function docx(project, v, notes = null) {
   const { Document, Packer, Paragraph, TextRun, HeadingLevel } = await import('docx');
   const children = [
     new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun(`${project.product} review script`)] }),
@@ -448,9 +450,9 @@ async function docx(project, v) {
     ...paragraphsOf(v.text).map((p) => (HEADING.test(p)
       ? new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 360 }, children: [new TextRun(p.replace(/[\[\]]/g, ''))] })
       : new Paragraph({ spacing: { before: 200 }, children: p.split('\n').flatMap((line, i) => [...(i ? [new TextRun({ break: 1 })] : []), new TextRun(line)]) }))),
-    ...(v.editorNotes ? [
-      new Paragraph({ pageBreakBefore: true, heading: HeadingLevel.HEADING_1, children: [new TextRun('Editor directions (not spoken)')] }),
-      ...v.editorNotes.split('\n').filter((l) => l.trim()).map((l) => new Paragraph({ spacing: { before: 160 }, children: [new TextRun({ text: l, size: 20 })] })),
+    ...(notes?.text ? [
+      new Paragraph({ pageBreakBefore: true, heading: HeadingLevel.HEADING_1, children: [new TextRun(`Editor directions (not spoken)${notes.from !== v.n ? `, written with version ${notes.from}` : ''}`)] }),
+      ...notes.text.split('\n').filter((l) => l.trim()).map((l) => new Paragraph({ spacing: { before: 160 }, children: [new TextRun({ text: l, size: 20 })] })),
     ] : []),
   ];
   const doc = new Document({ styles: { default: { document: { run: { font: 'Calibri', size: 24 } } } }, sections: [{ children }] });
