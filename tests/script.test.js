@@ -387,20 +387,37 @@ test('starting over keeps the old run in the archive', async () => {
   assert.match(JSON.parse(blobs.get(kept[0])).steps[0].output, /^answer \d+$/, 'the finished step is kept in the archive');
 });
 
-test('regenerate archives the run, keeps the website, and refuses while the client can see it', async () => {
+test('regenerate archives the run and keeps the website; a released script gets a new version the client does not see yet', async () => {
   const p7 = { ...project, id: 'p7p7p7p7' };
   await S.startScript(p7, { website: 'https://www.trustyou.com/reviews', who: admin });
   for (let i = 0; i < S.STEPS.length; i++) await S.runNextStep(p7);
   await S.share(p7, admin);
-  await assert.rejects(S.regenerateScript(p7, { who: admin }), /Hide from client first/);
+  await S.addComment(p7, { role: 'client', email: 'c@trustyou.com', name: 'Cara' }, { para: 0, text: 'Lead with the inbox.', cid: 'cmt-regen-1' });
+  const busy = await S.regenerateScript(p7, { product: 'TrustYou CXP', who: admin });
+  assert.equal(busy.versions.length, 1, 'the client\'s version is kept');
+  assert.equal(busy.shared.version, 1);
+  assert.equal(busy.comments.length, 1, 'their comments are kept');
+  assert.equal(busy.product, 'TrustYou CXP');
+  assert.equal(busy.status, 'running');
+  assert.equal(busy.regenerating.clientSees, 1);
+  assert.equal(S.forClient(await S.getScript(p7.id)).version, 1, 'the client still sees version 1 while it is written');
+  await assert.rejects(S.regenerateScript(p7, { who: admin }), /already being written/);
+  for (let i = 0; i < S.STEPS.length; i++) await S.runNextStep(p7);
+  const after = await S.getScript(p7.id);
+  assert.equal(after.versions.length, 2);
+  assert.equal(after.versions[1].source, 'generated');
+  assert.equal(after.shared.version, 1, 'version 2 stays HTR-only until shown');
+  assert.equal(after.regenerating, undefined);
+  assert.equal(S.forClient(after).version, 1);
+  assert.equal([...blobs.keys()].filter((k) => k.startsWith('scripts-archive/p7p7p7p7/')).length, 1, 'the released run is archived first');
   await S.unshare(p7);
   const fresh = await S.regenerateScript(p7, { who: admin });
   assert.equal(fresh.website, 'https://www.trustyou.com/reviews', 'same website as last time');
   assert.equal(fresh.versions.length, 0);
   assert.equal(fresh.steps.every((x) => x.status === 'pending'), true);
   assert.equal(fresh.previous.draftScore, 82);
-  assert.ok(fresh.previous.words > 1000);
-  assert.equal([...blobs.keys()].filter((k) => k.startsWith('scripts-archive/p7p7p7p7/')).length, 1, 'old run archived');
+  assert.ok(fresh.previous.words > 900, 'the newest generated version is the one summarised');
+  assert.equal([...blobs.keys()].filter((k) => k.startsWith('scripts-archive/p7p7p7p7/')).length, 2, 'old run archived');
   for (let i = 0; i < S.STEPS.length; i++) await S.runNextStep(p7);
   assert.equal((await S.getScript(p7.id)).versions.length, 1);
 });

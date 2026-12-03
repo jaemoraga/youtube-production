@@ -131,6 +131,8 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
   const regenerate = async () => {
     const vendor = (script?.vendor || '').trim().toLowerCase();
     const last = script?.product || project.product || '';
+    const sharedNow = script?.shared?.version;
+    if (sharedNow && !window.confirm(`The client can see version ${sharedNow}. Regenerating writes a new version for you to review; the client keeps seeing version ${sharedNow}, with their comments and review window, until you click Show version to the client. Continue?`)) return;
     const product = window.prompt('Regenerate with the current writing process. Product name to review: the product, not the company (for example Jonas Chorum, not Jonas Hospitality).', vendor && last.trim().toLowerCase() === vendor ? '' : last);
     if (product === null || !product.trim()) return;
     if (vendor && product.trim().toLowerCase() === vendor && !window.confirm(`"${product.trim()}" is the company name. If the company sells more than one product, review counts and pricing will be attributed to the company. Continue anyway?`)) return;
@@ -172,10 +174,10 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
 
   return (
     <>
-      {!v && (
+      {(!v || script.status !== 'done') && (
         <section className="card pad">
           <div className="row" style={{ justifyContent: 'space-between' }}>
-            <div className="step-title">{writing ? 'Writing the script…' : 'Script not finished'}</div>
+            <div className="step-title">{writing ? (v ? `Writing version ${v.n + 1}…` : 'Writing the script…') : v ? `Version ${v.n + 1} not finished` : 'Script not finished'}</div>
             <span className="pill st-submitted">{done} of {steps.length} steps</span>
           </div>
           <ol className="script-steps">
@@ -187,9 +189,10 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
               </li>;
             })}
           </ol>
+          {v && script.shared && <p className="hint">The client keeps seeing version {script.shared.version}, with their comments and review window, while this is written. The new version is yours to review before they see it.</p>}
           {script.previous && <p className="hint">Regenerating. The previous script ran {script.previous.words.toLocaleString('en-US')} spoken words{script.previous.draftScore ? ` and its draft scored ${script.previous.draftScore}/100` : ''}; it is archived.</p>}
           {!writing && <div className="row">{script.currentProcess ? <button className="btn primary" onClick={writeAll}>Continue writing</button> : <button className="btn primary" disabled={!!busy || !ai?.ready} onClick={regenerate}>Regenerate script</button>}
-            <button className="linkbtn" onClick={() => window.confirm('Throw away what has been written and start over?') && run('reset', { type: 'reset' })}>Start over</button></div>}
+            {!script.shared && <button className="linkbtn" onClick={() => window.confirm('Throw away what has been written and start over?') && run('reset', { type: 'reset' })}>Start over</button>}</div>}
           {writing && note && <div className="callout" style={{ marginTop: 10 }}>{note}</div>}
           {writing && <p className="hint">Keep this page open. A dropped connection no longer stops the run: the page reconnects and carries on. If you close the page, reopening it picks up where it left off.</p>}
         </section>
@@ -225,7 +228,7 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
               {(!sharedV || sharedV < v.n || drafted.length > 0) && <button className="btn ok" disabled={!!busy} onClick={() => run('share', { type: 'share' }, 'Shared. The client was emailed.')}>{drafted.length ? 'Approve and send revisions to client' : sharedV ? `Show version ${v.n} to the client` : 'Approve and show to client'}</button>}
               {sharedV && !script.client?.approvedAt && <button className="linkbtn" disabled={!!busy} onClick={() => run('unshare', { type: 'unshare' }, 'Hidden from the client')}>Hide from client</button>}
               {sharedV && win && <ShotClock window={win} label="send edit requests" compact />}
-              {!sharedV && !script.client?.approvedAt && <button className="btn" disabled={!!busy || !ai?.ready} title="Write the whole script again with the current process. The current one is archived." onClick={regenerate}>{busy === 'regenerate' ? 'Starting…' : 'Regenerate script'}</button>}
+              {!script.client?.approvedAt && script.status === 'done' && <button className="btn" disabled={!!busy || !ai?.ready} title={sharedV ? 'Write a new version with the current process. The client keeps seeing their version until you show them the new one.' : 'Write the whole script again with the current process. The current one is archived.'} onClick={regenerate}>{busy === 'regenerate' ? 'Starting…' : 'Regenerate script'}</button>}
             </div>
           </section>
 
