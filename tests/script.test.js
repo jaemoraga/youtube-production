@@ -81,7 +81,7 @@ test('the standards come from the prompt document, with the one rule that caused
   assert.doesNotMatch(STANDARDS, /Do not sacrifice useful information simply to make the script shorter/);
   assert.match(STANDARDS, /Prioritize proprietary HotelTechReport research[\s\S]*A script that explains a few things well/);
   assert.match(PROMPTS.revisions, /\*\*A\. IMPLEMENT — Straightforward improvements\*\*/);
-  assert.deepEqual(STEPS.map((x) => x.key), ['plan', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 'assemble', 'edit', 'evaluate', 'revise']);
+  assert.deepEqual(STEPS.map((x) => x.key), ['plan', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 'assemble', 'edit', 'evaluate', 'benchmark', 'advertiser', 'revise']);
 });
 
 test('refuses to start before the internal dossier is complete', async () => {
@@ -92,11 +92,12 @@ test('plans first, writes each section to a budget, then scores independently an
   const s0 = await S.startScript(project, { who: admin });
   assert.equal(s0.website, 'https://www.trustyou.com', 'website guessed from the dossier, skipping video links');
   assert.equal(s0.reviewCount, '623');
-  assert.equal(s0.steps.length, 12);
+  assert.equal(s0.steps.length, 14);
+  assert.deepEqual(s0.references.map((r) => r.product), ['Dailypoint', 'MARA', 'Clock PMS+'], 'core references first, then the rest');
   let s = s0;
-  for (let i = 0; i < 12; i++) s = await S.runNextStep(project);
+  for (let i = 0; i < 14; i++) s = await S.runNextStep(project);
   assert.equal(s.status, 'done');
-  assert.equal(ai.calls.length, 12, 'one request per step, never one shot');
+  assert.equal(ai.calls.length, 14, 'one request per step, never one shot');
   const last = (i) => ai.calls[i].messages.at(-1).content;
 
   // Step 1 is the plan, sent with the standards and research in one opening message.
@@ -107,6 +108,7 @@ test('plans first, writes each section to a budget, then scores independently an
   assert.match(first, /HTR internal dossier[\s\S]*623 verified reviews from 293 hotels/);
   assert.match(first, /Demo video transcript[\s\S]*This is the unified inbox\./);
   assert.match(first, /EDITORIAL PLAN\. Do not write any script yet\./);
+  assert.match(first, /CONFIDENCE\. Write like an analyst[\s\S]*HOUSE BENCHMARK[\s\S]*never take a fact, number, customer[\s\S]*## Reference 1: Dailypoint review[\s\S]*Mirror Lake Inn/);
   assert.match(first, /Write three candidates[\s\S]*a customer story may open the script only if it is the same customer told in the case study/);
   assert.match(first, /Organize it into 3 to 5 cohesive, buyer-relevant operational workflows/);
   assert.match(first, /- Feature walkthrough: 300 to 350 spoken words/);
@@ -126,7 +128,8 @@ test('plans first, writes each section to a budget, then scores independently an
   assert.match(last(2), /Reviews, surveys and AI replies in one inbox\./, 'website text handed over');
   assert.doesNotMatch(last(2), /x\{\}/, 'styles stripped');
   assert.match(last(3), /^Write the FEATURE WALKTHROUGH[\s\S]*timestamps are editing references, not the narrative structure[\s\S]*Write exactly the workflows selected in the plan[\s\S]*Length: 300 to 350 spoken words/);
-  assert.match(last(7), /which buyers should shortlist the product[\s\S]*which buyers may prefer another or narrower solution[\s\S]*what to verify before purchasing[\s\S]*protected closing call to action[\s\S]*no rhetorical question/);
+  assert.match(last(7), /which buyers should shortlist the product[\s\S]*which buyers may prefer another or narrower solution[\s\S]*single most important buying consideration[\s\S]*never "it depends"[\s\S]*protected closing call to action[\s\S]*no rhetorical question/);
+  assert.doesNotMatch(last(7), /what to verify before purchasing/);
   assert.match(last(8), /^Assemble the seven sections[\s\S]*\[HOOK AND INTRO\]  \[PLATFORM OVERVIEW\]/);
   assert.match(last(9), /^Edit the assembled script[\s\S]*Everything between the headings is spoken by Ariana[\s\S]*Spoken: /);
 
@@ -140,9 +143,25 @@ test('plans first, writes each section to a budget, then scores independently an
   assert.doesNotMatch(ev.messages[0].content, /answer 4/, 'no drafting leaks into the evaluation');
   assert.match(ev.messages[0].content, /TrustYou vendor application/);
 
-  // The reviser sees the evaluation and the plan, and returns the script plus editor directions.
-  const rv = ai.calls[11].messages[0].content;
-  assert.equal(ai.calls[11].messages.length, 1);
+  // The benchmark compares the script with finished scripts clients liked, in a conversation of its own.
+  const bm = ai.calls[11];
+  assert.equal(bm.messages.length, 1);
+  assert.equal(bm.reasoning_effort, 'high');
+  assert.match(bm.messages[0].content, /^You are Hotel Tech Report's head of video[\s\S]*HEDGES:[\s\S]*# REFERENCE SCRIPTS\s+## Reference 1: Dailypoint review[\s\S]*## Reference 3: Clock PMS\+ review[\s\S]*TrustYou vendor application[\s\S]*# NEW SCRIPT\s+\[HOOK AND INTRO\]/);
+  assert.doesNotMatch(bm.messages[0].content, /answer 4/, 'no drafting leaks into the benchmark');
+
+  // The advertiser pass reads it as the vendor's marketing lead, inside fixed integrity limits.
+  const ad = ai.calls[12].messages[0].content;
+  assert.equal(ai.calls[12].messages.length, 1);
+  assert.match(ad, /^You are the head of marketing at TrustYou\. Your company paid Hotel Tech Report/);
+  assert.match(ad, /\[fact\], \[allowed\] or \[not allowed\]/);
+  assert.match(ad, /INTEGRITY LIMITS[\s\S]*remove or soften a limitation that verified reviews raise[\s\S]*send buyers to the vendor instead of HotelTechReport/);
+
+  // The reviser sees all three reviews and the plan, and returns the script plus editor directions.
+  const rv = ai.calls[13].messages[0].content;
+  assert.equal(ai.calls[13].messages.length, 1);
+  assert.match(rv, /Never apply a \[not allowed\] request[\s\S]*INTEGRITY LIMITS/);
+  assert.match(rv, /# BENCHMARK REVIEW\s+answer 12\s+# ADVERTISER REVIEW\s+answer 13/);
   assert.match(rv, /Leave the passages under KEEP[\s\S]*# INDEPENDENT EVALUATION\s+SCORES[\s\S]*TOTAL: 82\/100/);
   assert.match(rv, /# EDITORIAL PLAN THE SCRIPT WAS WRITTEN TO\s+answer 1/);
   assert.match(rv, /Title card: TrustYou reviewed[\s\S]*DIAGRAM PROMPT \(not spoken\): hub and spokes\./);
@@ -275,7 +294,7 @@ test('V6: differentiation, evidence-led case study length, hook attribution, sco
   assert.match(p.plan, /Vendor claims of uniqueness are not evidence on their own/);
   assert.match(p.plan, /THIN 60 to 90 words, MODERATE 100 to 140, RICH 130 to 180/);
   assert.match(p.plan, /\[product\][\s\S]*\[company-wide\]/);
-  assert.match(p.plan, /never interrupt a hook with "a result we haven't independently verified"/);
+  assert.match(p.plan, /never follow a result with "a result we haven't independently verified"/);
   assert.match(p.s4, /Length: the words the plan's DEPTH set/);
   assert.doesNotMatch(p.s4, /Length: 60 to 180/, 'no fixed case-study minimum to pad toward');
   assert.match(p.s6, /phrased as questions to ask, not as facts about this vendor/);
@@ -301,7 +320,7 @@ test('V6: the product name given at start or regenerate is used, with the scope 
   const s0 = await S.startScript(pc, { website: 'https://www.trustyou.com', product: 'TrustYou CXP', who: admin });
   assert.equal(s0.product, 'TrustYou CXP');
   assert.match(s0.materials, /Product reviewed: TrustYou CXP[\s\S]*Scope: the HotelTechReport review count, ratings[\s\S]*company-wide evidence/);
-  for (let i = 0; i < 12; i++) await S.runNextStep(pc);
+  for (let i = 0; i < S.STEPS.length; i++) await S.runNextStep(pc);
   const s1 = await S.regenerateScript(pc, { product: 'TrustYou Customer Experience Platform', who: admin });
   assert.equal(s1.product, 'TrustYou Customer Experience Platform');
   const s2 = await S.regenerateScript(pc, { who: admin });
@@ -311,7 +330,7 @@ test('V6: the product name given at start or regenerate is used, with the scope 
 test('clients see the script without demo timestamps, and comments still land on the right paragraph', async () => {
   const pt = { ...project, id: 'ptptptpt' };
   await S.startScript(pt, { who: admin });
-  for (let i = 0; i < 12; i++) await S.runNextStep(pt);
+  for (let i = 0; i < S.STEPS.length; i++) await S.runNextStep(pt);
   await S.share(pt, admin);
   const seen = S.forClient(await S.getScript(pt.id));
   assert.doesNotMatch(seen.text, /🕒|\[\d{2}:\d{2}\]/, 'no timestamps for the client');
@@ -371,7 +390,7 @@ test('starting over keeps the old run in the archive', async () => {
 test('regenerate archives the run, keeps the website, and refuses while the client can see it', async () => {
   const p7 = { ...project, id: 'p7p7p7p7' };
   await S.startScript(p7, { website: 'https://www.trustyou.com/reviews', who: admin });
-  for (let i = 0; i < 12; i++) await S.runNextStep(p7);
+  for (let i = 0; i < S.STEPS.length; i++) await S.runNextStep(p7);
   await S.share(p7, admin);
   await assert.rejects(S.regenerateScript(p7, { who: admin }), /Hide from client first/);
   await S.unshare(p7);
@@ -382,7 +401,7 @@ test('regenerate archives the run, keeps the website, and refuses while the clie
   assert.equal(fresh.previous.draftScore, 82);
   assert.ok(fresh.previous.words > 1000);
   assert.equal([...blobs.keys()].filter((k) => k.startsWith('scripts-archive/p7p7p7p7/')).length, 1, 'old run archived');
-  for (let i = 0; i < 12; i++) await S.runNextStep(p7);
+  for (let i = 0; i < S.STEPS.length; i++) await S.runNextStep(p7);
   assert.equal((await S.getScript(p7.id)).versions.length, 1);
 });
 
@@ -490,7 +509,7 @@ test('implement revisions: everything is drafted or held, and nothing reaches th
 test('our way: a held request is worked in as the editor rewrote it, and answered when the revisions go out', async () => {
   const p4 = { ...project, id: 'p4p4p4p4' };
   await S.startScript(p4, { who: admin });
-  for (let i = 0; i < 12; i++) await S.runNextStep(p4);
+  for (let i = 0; i < S.STEPS.length; i++) await S.runNextStep(p4);
   await S.share(p4, admin);
   await S.addComment(p4, client, { para: 13, text: 'Say we are the best-priced platform on the market.' });
   const [c] = (await S.getScript(p4.id)).comments;
@@ -519,7 +538,7 @@ test('our way: a held request is worked in as the editor rewrote it, and answere
 test('client comments are never lost: retries are not saved twice, and an overwritten comment comes back', async () => {
   const p5 = { ...project, id: 'p5p5p5p5' };
   await S.startScript(p5, { who: admin });
-  for (let i = 0; i < 12; i++) await S.runNextStep(p5);
+  for (let i = 0; i < S.STEPS.length; i++) await S.runNextStep(p5);
   await S.share(p5, admin);
   await S.addComment(p5, client, { para: 0, text: 'First.', cid: 'aaaaaaaaaaaa' });
   await S.addComment(p5, client, { para: 0, text: 'First.', cid: 'aaaaaaaaaaaa' });
@@ -536,7 +555,7 @@ test('client comments are never lost: retries are not saved twice, and an overwr
 test('an unreadable AI answer changes nothing', async () => {
   const p3 = { ...project, id: 'p3p3p3p3' };
   await S.startScript(p3, { who: admin });
-  for (let i = 0; i < 12; i++) await S.runNextStep(p3);
+  for (let i = 0; i < S.STEPS.length; i++) await S.runNextStep(p3);
   await S.share(p3, admin);
   await S.addComment(p3, client, { para: 0, text: 'Change the title.' });
   ai.reply = () => 'Sure, done!';
@@ -546,4 +565,52 @@ test('an unreadable AI answer changes nothing', async () => {
   assert.equal(s.comments[0].status, 'open');
   assert.equal(s.running, null);
   ai.reply = null;
+});
+
+test('V8: the app counts hedges, the sentences clients read as an unfinished draft', () => {
+  const jonasV1 = "[HOOK AND INTRO]\n\nWe'll examine the product and what to verify before buying.\n\n[FEATURE WALKTHROUGH]\n\n🕒 [01:39] Agents can override that prompt. I’d treat it as a reminder, rather than a guarantee that every arrival has incidental coverage. I’d compare those outputs with the reports your team already relies on.\n\n[CASE STUDY]\n\nThe figure wasn’t independently verified, and no measurement period was provided.\n\n[FIT AND PRICING]\n\nWe haven’t seen it demonstrated. Verify which operations work offline.\n\n[VERDICT AND CTA]\n\nBefore purchasing, test your essential workflows.";
+  const found = S.hedges(jonasV1);
+  assert.ok(found.length >= 7, `found ${found.length}`);
+  assert.match(S.checks(jonasV1).join(' | '), /Hedges \d+ times \(published reviews clients liked have one or two\)/);
+  const confident = '[FEATURE WALKTHROUGH]\n\n🕒 [01:39] Quick check-in shows an upgrade for $20 a night, so agents offer it at the moment the guest is most likely to say yes. Agents can override the payment prompt.\n\n[FIT AND PRICING]\n\nIn a demo, run your own group-billing scenario.';
+  assert.deepEqual(S.hedges(confident), []);
+  assert.doesNotMatch(S.checks(confident).join(' | '), /Hedges/);
+});
+
+test('V8: integration direction and feature names come from the vendor dossier; the evaluator penalises over-qualification', async () => {
+  const { STEPS } = await import('../lib/script-pipeline.js');
+  const p = Object.fromEntries(STEPS.map((x) => [x.key, x.prompt({ product: 'chatlyn', vendor: 'chatlyn', materials: 'M', references: [] }, { script: 'S', counts: 'C' })]));
+  for (const k of ['plan', 'edit', 'revise']) {
+    assert.match(p[k], /Integration direction is exact and comes from the vendor dossier: reads from versus writes to/, k);
+    assert.match(p[k], /Use the vendor's own names for features and modules/, k);
+    assert.match(p[k], /never "I'd verify", "I'd confirm", "I'd test"/, k);
+  }
+  assert.match(p.evaluate, /Over-qualification \[must-fix\][\s\S]*Caution is not a virtue in itself/);
+  assert.match(p.evaluate, /An integration direction \(reads from versus writes to, one-way versus two-way\)[\s\S]*\[must-fix\]/);
+  assert.doesNotMatch(p.plan, /no measurement period\)/, 'a missing measurement period is no longer the model gap to name');
+  assert.doesNotMatch(p.plan, /HOUSE BENCHMARK/, 'no benchmark block without references');
+  assert.match(p.s1, /Never promise "what to verify before buying"/);
+});
+
+test('V8: the reference library is in the seven-section format and never benchmarks a product against itself', async () => {
+  const LIB = (await import('../lib/reference-scripts.js')).default;
+  assert.ok(LIB.length >= 5);
+  for (const r of LIB) {
+    assert.match(r.text, /\[HOOK AND INTRO\][\s\S]*\[FEATURE WALKTHROUGH\][\s\S]*\[CASE STUDY\][\s\S]*\[VERDICT AND CTA\]/, r.id);
+    assert.ok(r.text.includes('Hi, I’m Ariana from HotelTechReport.com, where we help hoteliers like you future-proof'), r.id);
+    assert.doesNotMatch(r.text, /—/, `${r.id} has an em dash`);
+  }
+  const { referencesFor, addReference, listReferences, removeReference } = await import('../lib/references.js');
+  assert.deepEqual((await referencesFor('Jonas Chorum', 'Property Management Systems')).map((r) => r.product), ['Dailypoint', 'MARA', 'Clock PMS+']);
+  assert.ok(!(await referencesFor('MARA')).some((r) => r.product === 'MARA'));
+  assert.ok((await referencesFor('Snapfix', 'Hotel operations')).every((r) => r.product !== 'Snapfix'));
+  assert.equal((await referencesFor('Jonas Chorum', 'Revenue management system'))[2].product, 'RoomPriceGenie', 'same category fills the third slot');
+  await assert.rejects(addReference({ product: 'X', text: 'too short' }), /full finished script/);
+  const added = await addReference({ product: 'Duve', category: 'Guest messaging', text: `[HOOK AND INTRO]\n\n${body(420)}\n\n[VERDICT AND CTA]\n\nDone.`, core: true });
+  assert.equal((await referencesFor('chatlyn', 'Guest Messaging Software'))[0].product, 'Dailypoint');
+  assert.ok((await referencesFor('chatlyn')).some((r) => r.product === 'Duve'), 'a core reference added on the page is used');
+  assert.ok((await listReferences()).some((r) => r.id === added.id && r.source === 'added'));
+  await assert.rejects(removeReference('dailypoint'), /Only references added on this page/);
+  await removeReference(added.id);
+  assert.ok(!(await listReferences()).some((r) => r.id === added.id));
 });
