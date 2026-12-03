@@ -47,6 +47,11 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
   const checklistDone = ITEMS.every((i) => ['submitted', 'approved'].includes(p.items[i].status));
   const folded = !admin && checklistDone && status !== 'waiting' && status !== 'submitted';
   const [showChecklist, setShowChecklist] = useState(false);
+  // Admin view, same idea: once the checklist is approved and the internal dossier is complete,
+  // pre-production folds to the bottom and the current work (script, then production) is on top.
+  const adminFolded = admin && materials === 'scripting';
+  const inProduction = STAGE[status] && STAGE[status].order >= STAGE.shooting.order;
+  const [showPre, setShowPre] = useState(false);
   const checklist = (
     <div className="steps">
       <Item n={1} item="dossier" p={p} admin={admin} act={act}>
@@ -60,6 +65,21 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
       </Item>
     </div>
   );
+
+  const scriptCard = admin && (
+    <section key="script" className="card pad script-entry" id="script">
+      <div>
+        <div className="step-title">Script</div>
+        <div className="muted small">{script?.line || (materials === 'scripting'
+          ? 'Everything is in. Generate the script from the two dossiers and the demo transcript.'
+          : 'The app writes the script once the checklist and the internal dossier are done. A script that was written somewhere else can be imported at any time.')}</div>
+      </div>
+      <a className={`btn${script || materials === 'scripting' ? ' primary' : ''}`} href={`/admin/projects/${p.id}/script`}>{script ? 'Open script' : materials === 'scripting' ? 'Generate script' : 'Import a script'}</a>
+    </section>
+  );
+  const guideCard = admin && <GuideCard key="guide" p={p} hasScript={!!script} say={say} />;
+  const youtubeCard = admin && <YouTubeCard key="youtube" p={p} initial={youtube} say={say} />;
+  const staffCard = admin && <StaffProduction key="staff" p={p} act={act} role="admin" />;
 
   return (
     <Preview.Provider value={preview}>
@@ -82,16 +102,17 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
       {!admin && win && <ShotClock window={win.window} label={win.key === 'script' ? 'add your script edit requests' : win.key === 'v1' ? 'leave feedback on the first cut' : 'leave your final feedback'} />}
 
       {admin && <Overview p={p} jobs={jobs} htrEnabled={htrEnabled} />}
+      {adminFolded && (inProduction ? [staffCard, guideCard, scriptCard, youtubeCard] : [scriptCard, guideCard, youtubeCard, staffCard])}
       {admin && (
         <div className="admin-grid">
           <People people={people} p={p} act={act} say={say} />
           <Timeline p={p} jobs={jobs} />
         </div>
       )}
-      {admin && <h2 className="section-title" style={{ marginTop: 32 }}>Client checklist</h2>}
+      {admin && !adminFolded && <h2 className="section-title" style={{ marginTop: 32 }}>Client checklist</h2>}
       {admin && materials === 'waiting' && <p className="muted small" style={{ marginTop: -6 }}>The client normally completes these. If they sent materials another way, add them here yourself or mark a step as received outside the app. Nothing you add here emails the client.</p>}
 
-      {!folded && checklist}
+      {!folded && !adminFolded && checklist}
       {!admin && script && (
         <section className="card step st-border-submitted" style={{ marginTop: 12 }}>
           <header className="step-head">
@@ -117,22 +138,21 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
           {showChecklist && <div style={{ marginTop: 16 }}>{checklist}</div>}
         </section>
       )}
-      {admin && <InternalDossier p={p} act={act} htr={htr} say={say} />}
-      {admin && (
-        <section className="card pad script-entry" id="script">
-          <div>
-            <div className="step-title">Script</div>
-            <div className="muted small">{script?.line || (materials === 'scripting'
-              ? 'Everything is in. Generate the script from the two dossiers and the demo transcript.'
-              : 'The app writes the script once the checklist and the internal dossier are done. A script that was written somewhere else can be imported at any time.')}</div>
+      {admin && !adminFolded && <InternalDossier p={p} act={act} htr={htr} say={say} />}
+      {admin && !adminFolded && [scriptCard, guideCard, youtubeCard, staffCard]}
+      {admin && <Notifications projectId={p.id} />}
+      {adminFolded && (
+        <section className="card pad checklist-fold" style={{ marginTop: 24 }}>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <div>
+              <div className="step-title"><span className="num st-approved" style={{ marginRight: 8 }}>✓</span>Pre-production: done</div>
+              <div className="muted small">Client checklist approved and internal dossier complete.</div>
+            </div>
+            <button className="linkbtn" onClick={() => setShowPre((v) => !v)}>{showPre ? 'Hide' : 'Show checklist and internal dossier'}</button>
           </div>
-          <a className={`btn${script || materials === 'scripting' ? ' primary' : ''}`} href={`/admin/projects/${p.id}/script`}>{script ? 'Open script' : materials === 'scripting' ? 'Generate script' : 'Import a script'}</a>
+          {showPre && <div style={{ marginTop: 16 }}>{checklist}<InternalDossier p={p} act={act} htr={htr} say={say} /></div>}
         </section>
       )}
-      {admin && <GuideCard p={p} hasScript={!!script} say={say} />}
-      {admin && <YouTubeCard p={p} initial={youtube} say={say} />}
-      {admin && <StaffProduction p={p} act={act} role="admin" />}
-      {admin && <Notifications projectId={p.id} />}
       {admin && (
         <div className="trash-row">
           <button className="btn danger" onClick={async () => {
