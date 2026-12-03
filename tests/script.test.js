@@ -631,3 +631,11 @@ test('V8: the reference library is in the seven-section format and never benchma
   await removeReference(added.id);
   assert.ok(!(await listReferences()).some((r) => r.id === added.id));
 });
+
+test('an edited version uses the editor directions of the latest version that has them', async () => {
+  const { notesFor } = await import('../lib/script-config.js');
+  const vs = [{ n: 1, editorNotes: 'one' }, { n: 2, editorNotes: 'two' }, { n: 3, source: 'edit' }];
+  assert.deepEqual(notesFor(vs, 3), { text: 'two', from: 2 });
+  assert.deepEqual(notesFor(vs, 2), { text: 'two', from: 2 });
+  assert.equal(notesFor([{ n: 1, source: 'imported' }], 1), null);
+});
