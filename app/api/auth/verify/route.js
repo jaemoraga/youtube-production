@@ -8,6 +8,7 @@ import { startSession } from '@/lib/session.js';
 import { recordVisit } from '@/lib/notifications.js';
 import { getMember, markScriptReviewer, registerUser, scriptHome, touchLogin } from '@/lib/users.js';
 import { safeNext } from '@/lib/session.js';
+import { safeAdminNext } from '@/lib/next-path.js';
 
 const MESSAGES = { wrong: 'That code is not right.', expired: 'That code has expired. Request a new one.', locked: 'Too many wrong tries. Request a new code.' };
 
@@ -19,7 +20,7 @@ export async function POST(request) {
 
   if (meta?.as === 'admin') {
     await startSession({ role: 'admin', email });
-    return Response.json({ redirect: '/admin' });
+    return Response.json({ redirect: safeAdminNext(body.next) || '/admin' });
   }
 
   let user = await getMember(email);

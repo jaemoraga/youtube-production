@@ -15,6 +15,16 @@ const nextConfig = {
       { source: '/jobs/:path*', destination: '/admin/jobs/:path*', permanent: true },
     ];
   },
+  // OAuth discovery for the Claude connector (lib/oauth.js). Next.js serves these from /api.
+  async rewrites() {
+    return [
+      { source: '/.well-known/oauth-protected-resource', destination: '/api/well-known/resource' },
+      { source: '/.well-known/oauth-protected-resource/:path*', destination: '/api/well-known/resource' },
+      { source: '/.well-known/oauth-authorization-server', destination: '/api/well-known/server' },
+      { source: '/.well-known/oauth-authorization-server/:path*', destination: '/api/well-known/server' },
+      { source: '/.well-known/openid-configuration', destination: '/api/well-known/server' },
+    ];
+  },
   async headers() {
     return [{
       source: '/:path*',
