@@ -51,6 +51,9 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
   // pre-production folds to the bottom and the current work (script, then production) is on top.
   const adminFolded = admin && materials === 'scripting';
   const inProduction = STAGE[status] && STAGE[status].order >= STAGE.shooting.order;
+  // Admin view, from the first script draft on: the script button and the production checklist are what
+  // HTR works from, so they sit right under the title, whatever state the pre-production steps are in.
+  const scriptPhase = admin && !!STAGE[status] && STAGE[status].order >= STAGE['script-internal'].order;
   const [showPre, setShowPre] = useState(false);
   const checklist = (
     <div className="steps">
@@ -101,8 +104,9 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
       </div>
       {!admin && win && <ShotClock window={win.window} label={win.key === 'script' ? 'add your script edit requests' : win.key === 'v1' ? 'leave feedback on the first cut' : 'leave your final feedback'} />}
 
+      {scriptPhase && [scriptCard, staffCard]}
       {admin && <Overview p={p} jobs={jobs} htrEnabled={htrEnabled} />}
-      {adminFolded && (inProduction ? [staffCard, guideCard, scriptCard, youtubeCard] : [scriptCard, guideCard, youtubeCard, staffCard])}
+      {adminFolded && (scriptPhase ? [guideCard, youtubeCard] : inProduction ? [staffCard, guideCard, scriptCard, youtubeCard] : [scriptCard, guideCard, youtubeCard, staffCard])}
       {admin && (
         <div className="admin-grid">
           <People people={people} p={p} act={act} say={say} />
@@ -139,7 +143,7 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
         </section>
       )}
       {admin && !adminFolded && <InternalDossier p={p} act={act} htr={htr} say={say} />}
-      {admin && !adminFolded && [scriptCard, guideCard, youtubeCard, staffCard]}
+      {admin && !adminFolded && (scriptPhase ? [guideCard, youtubeCard] : [scriptCard, guideCard, youtubeCard, staffCard])}
       {admin && <Notifications projectId={p.id} />}
       {adminFolded && (
         <section className="card pad checklist-fold" style={{ marginTop: 24 }}>
