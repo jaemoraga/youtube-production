@@ -50,6 +50,15 @@ export async function POST(request, { params }) {
     await announce(p, who, before, r.stage, { type: 'script.stamp', event }).catch((e) => console.error('announce failed', e.message));
   };
   const clientWindowOpen = () => windowOpen(p.script?.window);
+  // Shows the latest version to the client: the first time opens the review window, later ones email an update.
+  const shareNow = async () => {
+    const r = await S.share(p, who);
+    if (!p.script?.releasedAt) await stamp('released');   // opens the review window and sends the release email
+    else await toClient(`Updated script: ${p.name}`,
+      r.released ? `We've gone through your comments on the script for ${p.name} and updated it. We've replied to ${r.released === 1 ? 'your comment' : `${r.released} of your comments`} so you can see what changed.`
+        : `We've updated the script for ${p.name}. Open it to see the latest version.`);
+    return r.script;
+  };
   try {
     let script; let extra = {};
     if (s.r === 'admin') {
@@ -74,12 +83,17 @@ export async function POST(request, { params }) {
           break;
         }
         case 'edit': script = await S.saveEdit(p, a.text, who); break;
-        case 'share': {
-          const r = await S.share(p, who); script = r.script;
-          if (!p.script?.releasedAt) await stamp('released');   // opens the review window and sends the release email
-          else await toClient(`Updated script: ${p.name}`,
-            r.released ? `We've gone through your comments on the script for ${p.name} and updated it. We've replied to ${r.released === 1 ? 'your comment' : `${r.released} of your comments`} so you can see what changed.`
-              : `We've updated the script for ${p.name}. Open it to see the latest version.`);
+        case 'share': script = await shareNow(); break;
+        // A script written off-platform, pasted in as the next version; optionally shown to the client at once.
+        case 'paste': {
+          script = await S.pasteVersion(p, a.text, who);
+          if (a.share) script = await shareNow();
+          break;
+        }
+        // One instruction from the admin, worked through the whole script into a new version (HTR only).
+        case 'prompt': {
+          const r = await S.reviseWithPrompt(p, { prompt: a.prompt, who }); script = r.script;
+          extra = { changed: r.changed, changes: r.changes, version: r.version };
           break;
         }
         case 'draft-reply': script = await S.editDraftReply(p, a.id, a.text); break;
