@@ -7,7 +7,8 @@ import { CLIENT_STAGE_TEXT, STAGE, activeWindow } from '@/lib/stages.js';
 import { ClientProduction, ShotClock, StaffProduction } from './Production.js';
 import Notifications from './Notifications.js';
 import { assetType, mediaType, safeName } from '@/lib/media.js';
-import { api, bytes, duration, useToast, when } from './ui.js';
+import { api, bytes, download, duration, useToast, when } from './ui.js';
+import { zip } from '@/lib/zip.js';
 
 // Admin "client preview": everything renders as the client sees it, but nothing can be changed.
 const Preview = createContext(false);
@@ -77,7 +78,10 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
           ? 'Everything is in. Generate the script from the two dossiers and the demo transcript.'
           : 'The app writes the script once the checklist and the internal dossier are done. A script that was written somewhere else can be imported at any time.')}</div>
       </div>
-      <a className={`btn${script || materials === 'scripting' ? ' primary' : ''}`} href={`/admin/projects/${p.id}/script`}>{script ? 'Open script' : materials === 'scripting' ? 'Generate script' : 'Import a script'}</a>
+      <div className="row" style={{ flexWrap: 'nowrap' }}>
+        <ExportMaterials p={p} say={say} />
+        <a className={`btn${script || materials === 'scripting' ? ' primary' : ''}`} href={`/admin/projects/${p.id}/script`}>{script ? 'Open script' : materials === 'scripting' ? 'Generate script' : 'Import a script'}</a>
+      </div>
     </section>
   );
   const guideCard = admin && <GuideCard key="guide" p={p} hasScript={!!script} say={say} />;
@@ -815,4 +819,40 @@ function Timeline({ p, jobs }) {
       </ol>
     </section>
   );
+}
+
+// One zip with everything needed to write the script somewhere else: the research pack (both dossiers, the
+// demo transcript, the vendor website), the transcript on its own, and every brand file. Demo videos are
+// large, so the pack lists them as download links (valid 24 hours) instead of putting them in the zip.
+function ExportMaterials({ p, say }) {
+  const [busy, setBusy] = useState('');
+  const run = async () => {
+    setBusy('Gathering…');
+    try {
+      const m = await api(`/api/projects/${p.id}/export`);
+      const dir = m.folder || 'Materials';
+      const entries = [];
+      const missed = [];
+      for (const [i, f] of m.files.entries()) {
+        setBusy(`File ${i + 1} of ${m.files.length}…`);
+        try {
+          const res = await fetch(f.url || fileUrl(f.path));
+          if (!res.ok) throw new Error(String(res.status));
+          entries.push({ name: `${dir}/Brand materials/${f.name}`, data: new Uint8Array(await res.arrayBuffer()) });
+        } catch { missed.push(f); }
+      }
+      const links = [
+        ...(m.videos.length ? ['## Demo video files (links valid for 24 hours)', ...m.videos.map((v) => `- ${v.name}${v.size ? ` (${bytes(v.size)})` : ''}: ${v.url || 'link unavailable'}`)] : []),
+        ...(missed.length ? ['## Brand files that could not be added to the zip (links valid for 24 hours)', ...missed.map((f) => `- ${f.name}: ${f.url || ''}`)] : []),
+      ].join('\n');
+      entries.unshift(
+        { name: `${dir}/Research pack - ${m.product}.md`, data: links ? `${m.pack}\n\n${links}\n` : m.pack },
+        ...m.transcripts.map((t) => ({ name: `${dir}/${t.name}`, data: t.text })),
+      );
+      download(`${dir}.zip`, new Blob([zip(entries)], { type: 'application/zip' }));
+      say(missed.length ? `Exported. ${missed.length} brand ${missed.length === 1 ? 'file is' : 'files are'} linked in the research pack instead.` : 'Exported.');
+    } catch (e) { say(`Export failed: ${e.message}`); }
+    setBusy('');
+  };
+  return <button className="btn" disabled={!!busy} onClick={run} title="Download a zip with both dossiers, the demo transcript and every brand file, to write the script outside the app">{busy || 'Export materials'}</button>;
 }

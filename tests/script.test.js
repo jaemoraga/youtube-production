@@ -639,3 +639,74 @@ test('an edited version uses the editor directions of the latest version that ha
   assert.deepEqual(notesFor(vs, 2), { text: 'two', from: 2 });
   assert.equal(notesFor([{ n: 1, source: 'imported' }], 1), null);
 });
+
+test('revise with a prompt: the instruction is worked through the script into a new version the client does not see', async () => {
+  const p = { ...project, id: 'pr0mpt01' };
+  await S.importScript(p, SCRIPT_V1, admin);
+  await S.share(p, admin);
+  let sent;
+  ai.reply = (prompt) => { sent = prompt; return `===SCRIPT START===\n${SCRIPT_V1.replace('Pricing starts at 99 euros a month.', 'Plans start at 99 euros a month.').replace(/Hi, I’m Ariana[^.]*\./, 'Hi, I’m Ariana.')}\n===SCRIPT END===\n===CHANGES START===\n- Reworded the pricing line.\n===CHANGES END===`; };
+  await assert.rejects(S.reviseWithPrompt(p, { prompt: '  ', who: admin }), /Write what you want changed/);
+  const r = await S.reviseWithPrompt(p, { prompt: 'Say plans instead of pricing.', who: admin });
+  ai.reply = null;
+  assert.match(sent, /EDITOR'S INSTRUCTION\n\nSay plans instead of pricing\./);
+  assert.match(sent, /CURRENT SCRIPT \(version 1\)[\s\S]*Pricing starts at 99 euros a month\./);
+  assert.match(sent, /Editorial & Writing Standards/);
+  assert.deepEqual([r.changed, r.version, r.changes], [true, 2, '- Reworded the pricing line.']);
+  const v2 = r.script.versions[1];
+  assert.deepEqual([v2.source, v2.prompt, v2.by], ['prompt', 'Say plans instead of pricing.', admin.email]);
+  assert.match(v2.text, /Plans start at 99 euros/);
+  assert.ok(v2.text.includes('Hi, I’m Ariana from HotelTechReport.com, where we help hoteliers'), 'the protected introduction is put back');
+  assert.equal(r.script.running, null);
+  assert.equal(S.forClient(r.script).version, 1, 'the client keeps seeing the shared version');
+  assert.doesNotMatch(S.forClient(r.script).text, /Plans start/);
+
+  ai.reply = () => 'no script here';
+  await assert.rejects(S.reviseWithPrompt(p, { prompt: 'Shorter hook.', who: admin }), /did not return a complete script/);
+  ai.reply = null;
+  assert.equal((await S.getScript(p.id)).running, null, 'a failed run releases the lock');
+});
+
+test('paste a script: an off-platform script becomes the next version and can be shown to the client', async () => {
+  const p = { ...project, id: 'pa5te001' };
+  await assert.rejects(S.pasteVersion(p, SCRIPT_V1, admin), /no script yet/);
+  await S.importScript(p, SCRIPT_V1, admin);
+  await S.share(p, admin);
+  await assert.rejects(S.pasteVersion(p, 'too short', admin), /too short/);
+  const pasted = `# TrustYou review\n\n## Hook and intro\n\n${SECTION_TEXT[0][1]}\n\n${SCRIPT_V1.split('\n\n').slice(2).join('\n\n').replace('Pricing starts', 'Pricing now starts')}`;
+  const s = await S.pasteVersion(p, pasted, admin);
+  const v = s.versions.at(-1);
+  assert.deepEqual([v.n, v.source, v.by], [2, 'pasted', admin.email]);
+  assert.match(v.text, /^\[HOOK AND INTRO\]/, 'Markdown headings become section headings and the title is dropped');
+  assert.equal(S.forClient(s).version, 1, 'not shown until shared');
+  const shared = await S.share(p, admin);
+  assert.equal(S.forClient(shared.script).version, 2);
+  assert.match(S.forClient(shared.script).text, /Pricing now starts/);
+  await S.clientApprove(p, client);
+  await assert.rejects(S.pasteVersion(p, pasted.replace('now', 'today'), admin), /locked/);
+});
+
+test('export materials: one research pack with both dossiers, the demo transcript and the website, plus the file list', async () => {
+  const p = { ...project, id: 'exp0rt01', items: { ...project.items, assets: { status: 'approved', files: [{ pathname: 'assets/trustyou/exp0rt01/logo.png', name: 'logo.png', size: 10 }] } } };
+  const m = await S.exportMaterials(p);
+  assert.equal(m.product, 'TrustYou Customer Experience Platform (CXP)');
+  assert.match(m.pack, /Verified reviews on Hotel Tech Report: 623/);
+  assert.match(m.pack, /## Vendor dossier[\s\S]*TrustYou vendor application/);
+  assert.match(m.pack, /## HTR internal dossier[\s\S]*623 verified reviews from 293 hotels/);
+  assert.match(m.pack, /## Demo video transcript[\s\S]*This is the unified inbox\./);
+  assert.match(m.pack, /## Vendor website text[\s\S]*Customer Experience Platform/);
+  assert.deepEqual(m.files, [{ name: 'logo.png', path: 'assets/trustyou/exp0rt01/logo.png', size: 10 }]);
+  assert.equal(m.transcripts.length, 1);
+  const bare = await S.exportMaterials({ ...p, items: { ...p.items, dossier: { status: 'todo' } } });
+  assert.match(bare.pack, /Not included: The client has not submitted a dossier link\./, 'a missing part is noted, not fatal');
+});
+
+test('the zip writer makes a file that standard tools can open', async () => {
+  const { zip } = await import('../lib/zip.js');
+  const { execFileSync } = await import('node:child_process');
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const dir = mkdtempSync('/tmp/zip-');
+  writeFileSync(`${dir}/t.zip`, zip([{ name: 'A/pack.md', data: '# Café pack' }, { name: 'A/img.bin', data: new Uint8Array([0, 1, 2, 255]) }, { name: 'A/pack.md', data: 'dup' }]));
+  const out = execFileSync('python3', ['-c', 'import zipfile,sys;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print("|".join(z.namelist()));print(z.read("A/pack.md").decode())', `${dir}/t.zip`]).toString();
+  assert.equal(out, 'A/pack.md|A/img.bin|A/pack (2).md\n# Café pack\n');
+});

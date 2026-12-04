@@ -253,13 +253,15 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
             </section>
           )}
 
+          {!script.client?.approvedAt && script.status === 'done' && <Rework {...{ script, v, sharedV, busy, run, ai }} />}
+
           <Quality script={script} v={v} />
 
           <Versions script={script} />
 
           <section className="card pad">
             <div className="row" style={{ justifyContent: 'space-between' }}>
-              <div className="step-title">Script <span className="muted" style={{ fontWeight: 400 }}>· version {v.n} · {v.source === 'generated' ? 'as written' : v.source === 'imported' ? 'imported' : v.source === 'revision' ? 'after client revisions' : 'edited by you'} · {(script.analysis?.words ?? v.text.split(/\s+/).length).toLocaleString('en-US')} spoken words</span></div>
+              <div className="step-title">Script <span className="muted" style={{ fontWeight: 400 }}>· version {v.n} · {v.source === 'generated' ? 'as written' : v.source === 'imported' ? 'imported' : v.source === 'revision' ? 'after client revisions' : v.source === 'prompt' ? 'revised with your prompt' : v.source === 'pasted' ? 'pasted in' : 'edited by you'} · {(script.analysis?.words ?? v.text.split(/\s+/).length).toLocaleString('en-US')} spoken words</span></div>
               <div className="row">
                 {editing === null && !script.client?.approvedAt && <button className="btn" onClick={() => setEditing(v.text)}>Edit</button>}
                 <button className="btn" onClick={async () => { await navigator.clipboard.writeText(v.text); say('Copied'); }}>Copy</button>
@@ -412,7 +414,52 @@ function Redline({ before, after }) {
   return runs.map((r, i) => (r.t === 'eq' ? <span key={i}>{r.s}</span> : r.t === 'del' ? <del key={i}>{r.s}</del> : <ins key={i}>{r.s}</ins>));
 }
 
-const SOURCE = { generated: 'written by the app', imported: 'imported', edit: 'edited by hand', revision: 'client revisions' };
+const SOURCE = { generated: 'written by the app', imported: 'imported', edit: 'edited by hand', revision: 'client revisions', prompt: 'revised with a prompt', pasted: 'pasted in' };
+
+// Two ways for HTR to change the script without the full writing process: one instruction worked through the
+// whole script by the AI editor, or a script written elsewhere pasted in. Both become the next version.
+function Rework({ script, v, sharedV, busy, run, ai }) {
+  const [prompt, setPrompt] = useState('');
+  const [paste, setPaste] = useState('');
+  const [showNow, setShowNow] = useState(false);
+  const last = v.source === 'prompt' ? v : null;
+  const revise = async () => {
+    const d = await run('prompt', { type: 'prompt', prompt }, (d) => (d.changed ? `Saved as version ${d.version}. Nothing was sent to the client.` : 'The AI editor made no changes.'));
+    if (d) setPrompt('');
+  };
+  const savePaste = async () => {
+    if (showNow && !window.confirm(sharedV ? 'Save this script and show it to the client now? They are emailed that the script was updated.' : 'Save this script and show it to the client now? They are emailed a link and their review window opens.')) return;
+    const d = await run('paste', { type: 'paste', text: paste, share: showNow }, showNow ? 'Saved and shown to the client.' : 'Saved as a new version. The client has not seen it.');
+    if (d) { setPaste(''); setShowNow(false); }
+  };
+  return (
+    <section className="card pad">
+      <div className="step-title">Revise with a prompt</div>
+      <div className="muted small">Tell the AI editor what to change. It works your instruction through the whole script, leaves everything else as it is, and saves the result as version {script.versions.length + 1}. {sharedV ? `The client keeps seeing version ${sharedV} until you show them the new one.` : 'Nothing is shown to the client.'} Takes a minute or two.</div>
+      <textarea className="script-edit" style={{ minHeight: 110, marginTop: 10 }} value={prompt} onChange={(e) => setPrompt(e.target.value)}
+        placeholder="For example: Cut the hedging. Remove every “verify before buying” line and state supported points plainly. Use 55 reviews everywhere." />
+      <div className="row">
+        <button className="btn primary" disabled={!!busy || !ai?.ready || prompt.trim().length < 5} onClick={revise}>{busy === 'prompt' ? 'Revising the script…' : 'Revise script'}</button>
+        {!ai?.ready && <span className="hint" style={{ margin: 0 }}>The AI writer is not connected.</span>}
+      </div>
+      {last?.prompt && (
+        <div className="msg" style={{ marginTop: 12 }}>
+          <div className="small"><b>Version {last.n} came from your prompt:</b> <span className="muted">{last.prompt}</span></div>
+          {last.changes && <pre className="script-notes" style={{ marginTop: 8 }}>{last.changes}</pre>}
+        </div>
+      )}
+      <details style={{ marginTop: 14 }}>
+        <summary className="small"><b>Paste a script written outside the app</b></summary>
+        <p className="muted small">Paste the whole script. Headings like [HOOK AND INTRO] or Markdown headings become sections, and demo timestamps (🕒 [mm:ss]) are kept for the editor and hidden from the client. It is saved as version {script.versions.length + 1}.</p>
+        <textarea className="script-edit" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="Paste the script here" />
+        <div className="row" style={{ alignItems: 'center' }}>
+          <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={showNow} onChange={(e) => setShowNow(e.target.checked)} /> Show it to the client right away</label>
+          <button className="btn primary" disabled={!!busy || paste.trim().length < 200} onClick={savePaste}>{busy === 'paste' ? 'Saving…' : showNow ? 'Save and show to client' : 'Save as new version'}</button>
+        </div>
+      </details>
+    </section>
+  );
+}
 function Versions({ script, show = (t) => t }) {
   const vs = script.versions || [];
   const sharedV = script.shared?.version || null;
