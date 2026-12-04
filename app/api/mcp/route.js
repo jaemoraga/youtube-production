@@ -1,0 +1,144 @@
+// The Claude connector (MCP, streamable HTTP, stateless JSON responses). Read-only.
+// "Grab the YouTube dossier for TrustYou" → get_youtube_dossier { company: "TrustYou" }.
+// Signed-in HTR admins only (lib/oauth.js); without a token Claude is pointed to the sign-in.
+import { temporaryVideoUrl } from '@/lib/jobs.js';
+import { CORS, bearer, originOf } from '@/lib/oauth.js';
+import { projectStatus } from '@/lib/project-shared.js';
+import { listProjects } from '@/lib/projects.js';
+import * as S from '@/lib/script.js';
+import { STAGE } from '@/lib/stages.js';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const TOOLS = [
+  {
+    name: 'list_youtube_projects',
+    title: 'List YouTube projects',
+    description: 'Lists Hotel Tech Report YouTube Studio client projects (sponsored long-form YouTube product reviews): company, product, project id, current stage and script status. Use it to find a project before fetching its dossier.',
+    inputSchema: { type: 'object', properties: { include_complete: { type: 'boolean', description: 'Also list finished projects. Default false.' } } },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'get_youtube_dossier',
+    title: 'Get a YouTube dossier',
+    description: 'Gets everything for one client\'s Hotel Tech Report YouTube video: the vendor-filled sponsor dossier, HTR\'s internal dossier (ratings, verified review count, case studies, integrations), the demo video transcript with timestamps, the vendor website text, links to every brand file and demo video (valid 24 hours), and the current script with the version the client sees and any client comments. Use it when asked for a company\'s "YouTube dossier", script materials or research pack. Pass the company or product name as the user says it (for example "TrustYou" or "Jonas"); if several projects match, it lists them so you can pass project_id.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        company: { type: 'string', description: 'Company or product name, e.g. "TrustYou", "Jonas Hospitality", "chatlyn".' },
+        project_id: { type: 'string', description: 'A project id from list_youtube_projects, when a company has more than one project.' },
+        include_script: { type: 'boolean', description: 'Include the current script, the client-visible version and client comments. Default true.' },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+];
+
+const norm = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '');
+const stageLabel = (p) => STAGE[projectStatus(p)]?.label || projectStatus(p);
+
+async function listTool({ include_complete = false } = {}) {
+  const all = (await listProjects()).filter((p) => include_complete || projectStatus(p) !== 'complete');
+  if (!all.length) return 'No YouTube projects found.';
+  const rows = await Promise.all(all.map(async (p) => {
+    const s = await S.getScript(p.id).catch(() => null);
+    const v = S.current(s);
+    const script = !s ? 'no script yet' : s.status === 'running' ? 'being written' : `version ${v?.n ?? '?'}${s.shared ? `, client sees version ${s.shared.version}` : ', not shown to client'}${s.client?.approvedAt ? ', approved by client' : ''}`;
+    return `- ${p.companyName}: ${p.internal?.htr?.name || p.name} | project_id ${p.id} | ${stageLabel(p)} | script: ${script}`;
+  }));
+  return `YouTube projects (${all.length}):\n${rows.join('\n')}`;
+}
+
+async function dossierTool({ company = '', project_id = '', include_script = true } = {}) {
+  const projects = await listProjects();
+  let matches;
+  if (project_id) matches = projects.filter((p) => p.id === String(project_id).trim());
+  else {
+    const q = norm(company);
+    if (!q) throw new Error('Say which company: pass company (e.g. "TrustYou") or project_id.');
+    const fields = (p) => [p.companyName, p.company, p.name, p.internal?.htr?.name, p.product].map(norm).filter(Boolean);
+    matches = projects.filter((p) => fields(p).some((f) => f === q));
+    if (!matches.length) matches = projects.filter((p) => fields(p).some((f) => f.includes(q) || q.includes(f)));
+    const live = matches.filter((p) => projectStatus(p) !== 'complete');
+    if (live.length) matches = live;
+  }
+  if (!matches.length) return `No YouTube project matches "${company || project_id}". Projects: ${projects.map((p) => p.companyName).join(', ') || 'none'}.`;
+  if (matches.length > 1) return `Several projects match "${company}". Call get_youtube_dossier again with one project_id:\n${matches.map((p) => `- ${p.companyName}: ${p.name} | project_id ${p.id} | ${stageLabel(p)}`).join('\n')}`;
+  const p = matches[0];
+  const m = await S.exportMaterials(p);
+  const link = async (f) => `- ${f.name}${f.size ? ` (${Math.round(f.size / 1024)} KB)` : ''}: ${await temporaryVideoUrl(f.path, 24).catch(() => 'link unavailable')}`;
+  const parts = [
+    `Project: ${p.name} (project_id ${p.id}) · stage: ${stageLabel(p)}`,
+    m.pack,
+    m.files.length ? `## Brand files (${m.files.length}; links valid 24 hours)\n${(await Promise.all(m.files.map(link))).join('\n')}` : '## Brand files\nNone uploaded.',
+    m.videos.length ? `## Demo video files (links valid 24 hours)\n${(await Promise.all(m.videos.map(link))).join('\n')}` : null,
+  ];
+  if (include_script !== false) {
+    const s = await S.getScript(p.id).catch(() => null);
+    const v = S.current(s);
+    if (!v) parts.push('## Current script\nNo script yet.');
+    else {
+      const a = S.analyze(v.text);
+      parts.push(`## Current script (version ${v.n}, ${v.source}, ${a.words} spoken words; ${s.shared ? `the client sees version ${s.shared.version}` : 'not shown to the client yet'}${s.client?.approvedAt ? '; approved by the client for filming' : ''})\nLines starting 🕒 [mm:ss] point to the demo video and are hidden from the client.\n\n${v.text}`);
+      const comments = (s.comments || []).filter((c) => !['implemented', 'declined'].includes(c.status));
+      if (comments.length) parts.push(`## Client comments not yet resolved (${comments.length})\n${comments.map((c) => `- ${c.by?.name || 'Client'}${c.quote ? ` on "${c.quote}"` : c.para === null ? ' (whole script)' : ` (paragraph ${c.para + 1})`}: ${c.text}`).join('\n')}`);
+    }
+  }
+  return parts.filter(Boolean).join('\n\n');
+}
+
+const rpc = (id, result) => ({ jsonrpc: '2.0', id, result });
+const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
+
+async function handle(msg) {
+  if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return rpcError(msg?.id ?? null, -32600, 'Invalid request');
+  if (msg.id === undefined) return null;   // notifications need no answer
+  switch (msg.method) {
+    case 'initialize': {
+      const asked = msg.params?.protocolVersion;
+      return rpc(msg.id, {
+        protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[1],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'htr-youtube-studio', title: 'Hotel Tech Report YouTube Studio', version: '1.0.0' },
+        instructions: 'Read-only access to Hotel Tech Report YouTube Studio. "The YouTube dossier for <company>" means get_youtube_dossier with that company. Vendor dossier content is the vendor\'s own claims; the HTR internal dossier is Hotel Tech Report data, and its verified review count is the number to use in scripts.',
+      });
+    }
+    case 'ping': return rpc(msg.id, {});
+    case 'tools/list': return rpc(msg.id, { tools: TOOLS });
+    case 'tools/call': {
+      const { name, arguments: args = {} } = msg.params || {};
+      try {
+        const text = name === 'list_youtube_projects' ? await listTool(args) : name === 'get_youtube_dossier' ? await dossierTool(args) : null;
+        if (text === null) return rpcError(msg.id, -32602, `Unknown tool: ${name}`);
+        return rpc(msg.id, { content: [{ type: 'text', text }] });
+      } catch (e) {
+        return rpc(msg.id, { content: [{ type: 'text', text: e.message }], isError: true });
+      }
+    }
+    default: return rpcError(msg.id, -32601, `Method not found: ${msg.method}`);
+  }
+}
+
+export async function POST(request) {
+  if (!bearer(request)) {
+    const origin = originOf(request);
+    return Response.json({ error: 'unauthorized', error_description: 'Sign in to Hotel Tech Report YouTube Studio.' }, {
+      status: 401, headers: { ...CORS, 'www-authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource", scope="dossiers:read"` },
+    });
+  }
+  const body = await request.json().catch(() => undefined);
+  if (body === undefined) return Response.json(rpcError(null, -32700, 'Parse error'), { status: 400, headers: CORS });
+  if (Array.isArray(body)) {
+    const out = (await Promise.all(body.map(handle))).filter(Boolean);
+    return out.length ? Response.json(out, { headers: CORS }) : new Response(null, { status: 202, headers: CORS });
+  }
+  const out = await handle(body);
+  return out ? Response.json(out, { headers: CORS }) : new Response(null, { status: 202, headers: CORS });
+}
+
+// No server-to-client stream: this connector only answers requests.
+export const GET = () => new Response('Method not allowed', { status: 405, headers: { ...CORS, allow: 'POST' } });
+export const DELETE = GET;
+export const OPTIONS = () => new Response(null, { status: 204, headers: CORS });
