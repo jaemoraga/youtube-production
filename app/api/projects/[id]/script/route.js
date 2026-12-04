@@ -76,20 +76,22 @@ export async function POST(request, { params }) {
         case 'redo': script = await S.redoFrom(p, a.key); break;
         case 'regenerate': script = await S.regenerateScript(p, { product: a.product, who }); await stamp('cleared'); break;
         case 'reset': await S.removeScript(p.id); script = null; await stamp('cleared'); break;
-        case 'import': {
-          script = await S.importScript(p, a.text, who);
-          await applyAction(p, who, { type: 'note', kind: 'script.imported', text: `${S.analyze(script.versions[0].text).words.toLocaleString('en-US')} spoken words` }).catch(() => {});
-          await stamp('draft', 'imported');
+        // A script from outside the app (Google Doc, AI chat). With no script yet it becomes version 1;
+        // otherwise it replaces the current one as the next version. Optionally shown to the client at once.
+        case 'import':
+        case 'paste': {
+          const existing = await S.getScript(p.id);
+          if (existing?.versions?.length) script = await S.pasteVersion(p, a.text, who);
+          else {
+            script = await S.importScript(p, a.text, who);
+            await applyAction(p, who, { type: 'note', kind: 'script.imported', text: `${S.analyze(script.versions[0].text).words.toLocaleString('en-US')} spoken words` }).catch(() => {});
+            await stamp('draft', 'imported');
+          }
+          if (a.share) script = await shareNow();
           break;
         }
         case 'edit': script = await S.saveEdit(p, a.text, who); break;
         case 'share': script = await shareNow(); break;
-        // A script written off-platform, pasted in as the next version; optionally shown to the client at once.
-        case 'paste': {
-          script = await S.pasteVersion(p, a.text, who);
-          if (a.share) script = await shareNow();
-          break;
-        }
         // One instruction from the admin, worked through the whole script into a new version (HTR only).
         case 'prompt': {
           const r = await S.reviseWithPrompt(p, { prompt: a.prompt, who }); script = r.script;

@@ -34,7 +34,7 @@ test('tidyImported turns document headings into script headings and keeps the wo
   const t = S.tidyImported(md);
   assert.ok(!t.includes('Final YouTube Script'), 'title line dropped');
   assert.ok(!/[#*\\]/.test(t), 'no markdown left');
-  assert.deepEqual(t.match(/^\[.+\]$/gm), ['[INTRO]', '[FEATURE WALKTHROUGH]', '[UNIFIED INBOX & ACTION LEVELS]', '[FIT & PRICING]']);
+  assert.deepEqual(t.match(/^\[.+\]$/gm), ['[HOOK AND INTRO]', '[FEATURE WALKTHROUGH]', '[UNIFIED INBOX & ACTION LEVELS]', '[FIT AND PRICING]']);
   assert.ok(t.includes('Inside the shared inbox, employees can take over AI conversations.'));
   assert.ok(t.includes('€2.50 to €8 per room per month.'));
   assert.equal(S.tidyImported(t), t, 'running it twice changes nothing');
@@ -119,4 +119,69 @@ test('HTR can fill a checklist for the client: video parts, outside steps, a con
   await step({ type: 'comment', item: 'dossier', text: 'Could you send the dossier?' });
   assert.equal(sent.length, 1);
   assert.deepEqual([sent[0].to].flat().sort(), ['av@chatlyn.com', 'colleague@chatlyn.com']);
+});
+
+test('formatScript: a ChatGPT answer with chat lines, bold section names and bare timestamps', async () => {
+  const { formatScript, previewFormat } = await import('../lib/script-format.js');
+  const chat = `Here's the revised script with the hedging removed:
+
+---
+
+**HOOK AND INTRO**
+
+During a busy check-in, an upgrade is the easiest sale to skip.
+Hi, I’m Ariana from HotelTechReport.com, where we help hoteliers like you future-proof your operations.
+
+**Platform Overview:**
+
+Chorum PMS handles reservations, check-in and folios.
+
+### 3. Feature Walkthrough
+
+[01:39]
+Here we can see a nicer room offered for another $20 a night.
+
+(05:05) Here you can raise or lower rates at occupancy thresholds you set.
+
+- Rate tiering is optional.
+
+Case Study
+
+Best Western River North Hotel put that capability to work.
+
+REAL-WORLD FEEDBACK
+
+Hotels rate ease of use 4.7 out of 5.
+
+Fit and Pricing
+
+Pricing depends on room count.
+
+Verdict & CTA
+
+Independent hotels should shortlist Chorum.
+
+---
+
+Want me to tighten the hook further or adjust the word count?`;
+  const t = formatScript(chat);
+  assert.deepEqual(t.match(/^\[.+\]$/gm), ['[HOOK AND INTRO]', '[PLATFORM OVERVIEW]', '[FEATURE WALKTHROUGH]', '[CASE STUDY]', '[REAL-WORLD FEEDBACK]', '[FIT AND PRICING]', '[VERDICT AND CTA]']);
+  assert.doesNotMatch(t, /Here's the revised|Want me to|---|\*\*/);
+  assert.match(t, /\n\nDuring a busy check-in, an upgrade is the easiest sale to skip\.\n\nHi, I’m Ariana/, 'single line breaks become paragraphs');
+  assert.match(t, /^🕒 \[01:39\] Here we can see a nicer room/m, 'a timestamp on its own line joins its paragraph');
+  assert.match(t, /^🕒 \[05:05\] Here you can raise/m);
+  assert.match(t, /^Rate tiering is optional\.$/m, 'bullets become plain spoken lines');
+  assert.equal(formatScript(t), t, 'running it twice changes nothing');
+  const S2 = await import('../lib/script.js');
+  assert.doesNotMatch(S2.clientText(t), /🕒|01:39/, 'the client never sees the timestamps');
+  const pv = previewFormat(chat);
+  assert.deepEqual([pv.sections.length, pv.missing], [7, []]);
+  assert.ok(pv.words > 60);
+});
+
+test('formatScript: a Google Doc copy keeps every spoken line and drops the document title', async () => {
+  const { formatScript } = await import('../lib/script-format.js');
+  const doc = 'Jonas Chorum Review\nHOOK AND INTRO\nFirst spoken line.\nSecond spoken line, with a comma.\nFEATURE WALKTHROUGH:\n🕒 [16:34] Reception needs current room readiness.\nVERDICT AND CTA\nShortlist it.';
+  const t = formatScript(doc);
+  assert.equal(t, '[HOOK AND INTRO]\n\nFirst spoken line.\n\nSecond spoken line, with a comma.\n\n[FEATURE WALKTHROUGH]\n\n🕒 [16:34] Reception needs current room readiness.\n\n[VERDICT AND CTA]\n\nShortlist it.');
 });

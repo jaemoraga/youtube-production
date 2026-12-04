@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { diffStats, wordDiff } from '@/lib/diff.js';
 import { notesFor } from '@/lib/script-config.js';
+import { previewFormat } from '@/lib/script-format.js';
 import { windowOpen } from '@/lib/stages.js';
 import { ShotClock } from './Production.js';
 import { api, download, useToast } from './ui.js';
@@ -163,7 +164,7 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
           </button>
         </div>
         <p className="hint">Nothing is shown to the client until you approve it.</p>
-        <ImportScript busy={busy} run={run} />
+        <ImportScript busy={busy} run={run} collapsible />
       </section>
     );
   }
@@ -261,7 +262,7 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
 
           <section className="card pad">
             <div className="row" style={{ justifyContent: 'space-between' }}>
-              <div className="step-title">Script <span className="muted" style={{ fontWeight: 400 }}>· version {v.n} · {v.source === 'generated' ? 'as written' : v.source === 'imported' ? 'imported' : v.source === 'revision' ? 'after client revisions' : v.source === 'prompt' ? 'revised with your prompt' : v.source === 'pasted' ? 'pasted in' : 'edited by you'} · {(script.analysis?.words ?? v.text.split(/\s+/).length).toLocaleString('en-US')} spoken words</span></div>
+              <div className="step-title">Script <span className="muted" style={{ fontWeight: 400 }}>· version {v.n} · {v.source === 'generated' ? 'as written' : v.source === 'imported' ? 'imported' : v.source === 'revision' ? 'after client revisions' : v.source === 'prompt' ? 'revised with your prompt' : v.source === 'pasted' ? 'imported' : 'edited by you'} · {(script.analysis?.words ?? v.text.split(/\s+/).length).toLocaleString('en-US')} spoken words</span></div>
               <div className="row">
                 {editing === null && !script.client?.approvedAt && <button className="btn" onClick={() => setEditing(v.text)}>Edit</button>}
                 <button className="btn" onClick={async () => { await navigator.clipboard.writeText(v.text); say('Copied'); }}>Copy</button>
@@ -327,19 +328,43 @@ function Drafted({ c, busy, run }) {
 }
 
 // Length against budget, the independent score of the draft, and the app's own checks.
-// A script written somewhere else (ChatGPT, a Google Doc) can be pasted in and reviewed here like any other.
-function ImportScript({ busy, run }) {
-  const [open, setOpen] = useState(false);
+// A script written somewhere else (a Google Doc, an AI chat), pasted in and laid out for the client.
+// With no script yet it becomes version 1; otherwise it replaces the current script as the next version.
+// The preview shows what was recognised before anything is saved.
+function ImportScript({ busy, run, sharedV = null, nextN = 1, collapsible = false }) {
+  const [open, setOpen] = useState(!collapsible);
   const [text, setText] = useState('');
+  const [showNow, setShowNow] = useState(false);
+  const pv = text.trim().length >= 50 ? previewFormat(text) : null;
   if (!open) return <p className="small" style={{ margin: '14px 0 0' }}>Already have a script that was written somewhere else? <button className="linkbtn" style={{ padding: 0 }} onClick={() => setOpen(true)}>Import it</button></p>;
+  const save = async () => {
+    if (showNow && !window.confirm(sharedV ? `Import this script and show it to the client now as version ${nextN}? They are emailed that the script was updated.` : 'Import this script and show it to the client now? They are emailed a link and their review window opens.')) return;
+    const d = await run('import', { type: 'import', text, share: showNow }, showNow ? `Imported as version ${nextN} and shown to the client.` : `Imported as version ${nextN}. Not shown to the client.`);
+    if (d) { setText(''); setShowNow(false); if (collapsible) setOpen(false); }
+  };
   return (
-    <div style={{ marginTop: 14 }}>
+    <div style={{ marginTop: collapsible ? 14 : 0 }}>
       <div className="step-title">Import a script</div>
-      <p className="muted small" style={{ marginTop: 0 }}>Paste the whole script. Headings like &ldquo;## 3. Feature Walkthrough&rdquo; become section headings; the words are kept exactly. It is saved as version 1 and not shown to the client until you approve it.</p>
-      <textarea className="script-edit" value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the script here" />
-      <div className="row">
-        <button className="btn primary" disabled={!!busy || text.trim().length < 200} onClick={() => run('import', { type: 'import', text }, 'Script imported. Not shown to the client.')}>{busy === 'import' ? 'Importing…' : 'Import script'}</button>
-        <button className="linkbtn" onClick={() => setOpen(false)}>Cancel</button>
+      <p className="muted small" style={{ marginTop: 0 }}>Copy the script from a Google Doc or an AI chat and paste it here. The app lays it out for the client: section names in any form become the standard sections, chat lines before and after the script are dropped, every paragraph is separated, and demo timestamps like [12:28] are kept for the editor and hidden from the client. The words are not changed. {nextN > 1 ? `It replaces the current script as version ${nextN}; earlier versions stay under Versions.` : 'It is saved as version 1.'}</p>
+      <textarea className="script-edit" style={{ minHeight: 160 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the script here" />
+      {pv && (
+        <div className="small" style={{ margin: '6px 0 10px' }}>
+          <span className={pv.missing.length ? '' : 'muted'}>{pv.sections.length} of 7 sections found{pv.missing.length ? ` (missing: ${pv.missing.join(', ')})` : ''}</span>
+          <span className="muted"> · {pv.paragraphs} paragraphs · {pv.words.toLocaleString('en-US')} spoken words</span>
+          <details style={{ marginTop: 6 }}>
+            <summary>Preview what the client will see</summary>
+            <div className="script-body" style={{ marginTop: 8, maxHeight: 420, overflow: 'auto' }}>
+              {pv.text.split('\n\n').map((para, i) => (/^\[[^\]]+\]$/.test(para)
+                ? <h4 key={i} style={{ margin: '16px 0 6px' }}>{para.replace(/[[\]]/g, '')}</h4>
+                : <p key={i} style={{ margin: '0 0 10px' }}>{para.replace(/🕒\s*\[[\d:]+\]\s*/g, '')}</p>))}
+            </div>
+          </details>
+        </div>
+      )}
+      <div className="row" style={{ alignItems: 'center' }}>
+        <button className="btn primary" disabled={!!busy || text.trim().length < 200} onClick={save}>{busy === 'import' ? 'Importing…' : showNow ? 'Import and show to client' : 'Import script'}</button>
+        <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={showNow} onChange={(e) => setShowNow(e.target.checked)} /> Show it to the client right away</label>
+        {collapsible && <button className="linkbtn" onClick={() => setOpen(false)}>Cancel</button>}
       </div>
     </div>
   );
@@ -414,25 +439,20 @@ function Redline({ before, after }) {
   return runs.map((r, i) => (r.t === 'eq' ? <span key={i}>{r.s}</span> : r.t === 'del' ? <del key={i}>{r.s}</del> : <ins key={i}>{r.s}</ins>));
 }
 
-const SOURCE = { generated: 'written by the app', imported: 'imported', edit: 'edited by hand', revision: 'client revisions', prompt: 'revised with a prompt', pasted: 'pasted in' };
+const SOURCE = { generated: 'written by the app', imported: 'imported', edit: 'edited by hand', revision: 'client revisions', prompt: 'revised with a prompt', pasted: 'imported' };
 
-// Two ways for HTR to change the script without the full writing process: one instruction worked through the
-// whole script by the AI editor, or a script written elsewhere pasted in. Both become the next version.
+// Two ways for HTR to change the script without the full writing process: a script written elsewhere,
+// imported over the current one, or one instruction worked through the whole script by the AI editor.
 function Rework({ script, v, sharedV, busy, run, ai }) {
   const [prompt, setPrompt] = useState('');
-  const [paste, setPaste] = useState('');
-  const [showNow, setShowNow] = useState(false);
   const last = v.source === 'prompt' ? v : null;
   const revise = async () => {
     const d = await run('prompt', { type: 'prompt', prompt }, (d) => (d.changed ? `Saved as version ${d.version}. Nothing was sent to the client.` : 'The AI editor made no changes.'));
     if (d) setPrompt('');
   };
-  const savePaste = async () => {
-    if (showNow && !window.confirm(sharedV ? 'Save this script and show it to the client now? They are emailed that the script was updated.' : 'Save this script and show it to the client now? They are emailed a link and their review window opens.')) return;
-    const d = await run('paste', { type: 'paste', text: paste, share: showNow }, showNow ? 'Saved and shown to the client.' : 'Saved as a new version. The client has not seen it.');
-    if (d) { setPaste(''); setShowNow(false); }
-  };
   return (
+    <>
+    <section className="card pad"><ImportScript busy={busy} run={run} sharedV={sharedV} nextN={script.versions.length + 1} /></section>
     <section className="card pad">
       <div className="step-title">Revise with a prompt</div>
       <div className="muted small">Tell the AI editor what to change. It works your instruction through the whole script, leaves everything else as it is, and saves the result as version {script.versions.length + 1}. {sharedV ? `The client keeps seeing version ${sharedV} until you show them the new one.` : 'Nothing is shown to the client.'} Takes a minute or two.</div>
@@ -448,16 +468,8 @@ function Rework({ script, v, sharedV, busy, run, ai }) {
           {last.changes && <pre className="script-notes" style={{ marginTop: 8 }}>{last.changes}</pre>}
         </div>
       )}
-      <details style={{ marginTop: 14 }}>
-        <summary className="small"><b>Paste a script written outside the app</b></summary>
-        <p className="muted small">Paste the whole script. Headings like [HOOK AND INTRO] or Markdown headings become sections, and demo timestamps (🕒 [mm:ss]) are kept for the editor and hidden from the client. It is saved as version {script.versions.length + 1}.</p>
-        <textarea className="script-edit" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="Paste the script here" />
-        <div className="row" style={{ alignItems: 'center' }}>
-          <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={showNow} onChange={(e) => setShowNow(e.target.checked)} /> Show it to the client right away</label>
-          <button className="btn primary" disabled={!!busy || paste.trim().length < 200} onClick={savePaste}>{busy === 'paste' ? 'Saving…' : showNow ? 'Save and show to client' : 'Save as new version'}</button>
-        </div>
-      </details>
     </section>
+    </>
   );
 }
 function Versions({ script, show = (t) => t }) {
