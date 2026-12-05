@@ -1,5 +1,6 @@
 // The editing guide for one project. Admins build it; admins and editors read it.
-import { buildGuide, getGuide, guideStats, readiness, staleReason } from '@/lib/guide.js';
+import { buildGuide, getGuide, guideBuilding, guideStats, readiness, staleReason } from '@/lib/guide.js';
+import { scheduleGuideRefresh } from '@/lib/guide-refresh.js';
 import { whoFromSession } from '@/lib/notify.js';
 import { getProject } from '@/lib/projects.js';
 import { getScript } from '@/lib/script.js';
@@ -17,11 +18,12 @@ async function load(request, params, roles) {
   return { s, p };
 }
 
-const view = async (p, guide) => ({ guide: guideStats(guide), stale: staleReason(guide, await getScript(p.id), p), blocker: await readiness(p) });
+const view = async (p, guide) => ({ guide: guideStats(guide), stale: staleReason(guide, await getScript(p.id), p), blocker: await readiness(p), building: !!(await guideBuilding(p.id)) });
 
 export async function GET(request, { params }) {
-  const { p, denied } = await load(request, params, ['admin', 'editor']);
+  const { s, p, denied } = await load(request, params, ['admin', 'editor']);
   if (denied) return denied;
+  scheduleGuideRefresh(p, await whoFromSession(s));   // catches up if a rebuild was missed (e.g. a video finished transcribing after the lock)
   return Response.json(await view(p, await getGuide(p.id)));
 }
 
