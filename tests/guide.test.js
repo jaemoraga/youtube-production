@@ -14,7 +14,7 @@ mock.module('@vercel/blob', {
   },
 });
 const G = await import('../lib/guide-shared.js');
-const { buildGuide, editorScript, getGuide, guideStats, readiness, staleReason } = await import('../lib/guide.js');
+const { buildGuide, editorScript, getGuide, guideBuilding, guideStats, readiness, refreshGuide, staleReason } = await import('../lib/guide.js');
 const S = await import('../lib/script.js');
 const P = await import('../lib/projects.js');
 const { saveCompanies, saveJob, writeJSON, transcriptPath } = await import('../lib/store.js');
@@ -149,6 +149,10 @@ test('building a guide: one AI call, times checked, stored, and flagged when the
   await assert.rejects(P.applyAction(p, { role: 'client' }, { type: 'video.update', item: 'video', jobId: ids[0], label: 'x' }), /Already approved/);
   p = (await P.applyAction(p, admin, { type: 'video.update', item: 'video', jobId: ids[0], label: 'Guest profiles' })).project;
   assert.equal(P.unlabeledParts(p), 0);
+  // The guide waits for the locked script, so it is never built from a draft that will still change.
+  assert.match(await readiness(p), /locked for filming/);
+  assert.equal(await refreshGuide(p, admin), null, 'nothing is built before the lock');
+  p = (await P.applyAction(p, admin, { type: 'script.stamp', event: 'locked' })).project;
   assert.equal(await readiness(p), null);
 
   const calls = [];
@@ -175,6 +179,16 @@ test('building a guide: one AI call, times checked, stored, and flagged when the
   const s2 = await S.saveEdit(p, `${(await S.getScript(p.id)).versions[0].text}\n\nOne more line.`, admin);
   assert.match(staleReason(g, s2, p), /now version 2/);
   assert.equal(editorScript(s2).n, 2);
+  // A locked script that changes gets a fresh guide by itself; a current guide is left alone.
+  const before = calls.length;
+  const g2 = await refreshGuide(p, admin);
+  assert.equal(calls.length, before + 1, 'one rebuild');
+  assert.equal(g2.scriptVersion, 2);
+  assert.equal((await getGuide(p.id)).scriptVersion, 2);
+  assert.equal(await guideBuilding(p.id), null, 'the building marker is cleared');
+  assert.equal(await refreshGuide(p, admin), null, 'already current: no second build');
+  assert.equal(calls.length, before + 1);
+
   p = (await P.applyAction(p, admin, { type: 'video.update', item: 'video', jobId: ids[0], move: 'up' })).project;
   assert.match(staleReason({ ...g, scriptVersion: 2 }, s2, p), /demo videos changed/);
 
@@ -213,4 +227,26 @@ test('YouTube channel addresses are recognised and the feed is read without an A
   globalThis.fetch = async () => { throw new Error('offline'); };
   assert.equal(await Y.channelFeed('UC1234567890abcdefghijkl'), null, 'a failed fetch never breaks the editor page');
   assert.equal(await Y.channelFeed('not-an-id'), null);
+});
+
+test('importing from outside the app (page or Claude connector): new versions, nothing shown until shared', async () => {
+  const R = await import('../lib/script-release.js');
+  const admin = { role: 'admin', email: 'jordan@hoteltechreport.com', name: 'jordan' };
+  await saveCompanies([{ slug: 'trustyou', name: 'TrustYou', token: 'u'.repeat(24), keyterms: [] }]);
+  let p = await P.createProject('trustyou', null, admin);
+  const text = (extra) => `Here's the script:\n\n## Hook and intro\n\n${'A guest complains about the air conditioning. '.repeat(8)}\n\n## Verdict and CTA\n\n${'Visit HotelTechReport.com to compare. '.repeat(6)}${extra}`;
+  let s = await R.importInto(p, text(''), admin);
+  assert.equal(s.versions.length, 1);
+  assert.equal(s.shared, null, 'an import is never shown to the client by itself');
+  assert.ok(p.script?.draftAt, 'the project ladder records the draft');
+  assert.ok(!s.versions[0].text.startsWith("Here's"), 'chat filler before the first section is dropped');
+  s = await R.importInto(p, text(' One more line.'), admin);
+  assert.equal(s.versions.length, 2);
+  assert.equal(s.versions[1].source, 'pasted');
+  assert.equal(s.shared, null);
+  s = await R.importInto(p, text(' One more line.'), admin);
+  assert.equal(s.versions.length, 2, 'the same text again adds no version');
+  s = await R.shareLatest(p, admin);
+  assert.equal(s.shared.version, 2);
+  assert.ok(p.script?.releasedAt, 'the first share opens the client review window');
 });

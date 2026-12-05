@@ -1,14 +1,14 @@
 // The script for one project: generation (admin), approval to show the client (admin),
 // client comments and approval (client), and Implement revisions (admin).
 import { adminAlert, siteUrl } from '@/lib/alerts.js';
-import { notify } from '@/lib/email.js';
 import { whoFromSession } from '@/lib/notify.js';
-import { announce, syncScriptStamps } from '@/lib/production.js';
-import { applyAction, getProject } from '@/lib/projects.js';
+import { syncScriptStamps } from '@/lib/production.js';
+import { getProject } from '@/lib/projects.js';
 import { stageOf, windowOpen } from '@/lib/stages.js';
 import * as S from '@/lib/script.js';
+import * as R from '@/lib/script-release.js';
+import { scheduleGuideRefresh } from '@/lib/guide-refresh.js';
 import { guard } from '@/lib/session.js';
-import { companyContacts } from '@/lib/users.js';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -40,25 +40,10 @@ export async function POST(request, { params }) {
   const a = await request.json().catch(() => ({}));
   const who = await whoFromSession(s);
   const adminUrl = `${siteUrl()}/admin/projects/${p.id}/script`;
-  const clientUrl = `${siteUrl()}/client-submission/youtube/p/${p.id}/script`;
-  const toClient = async (subject, text) => notify({ to: await companyContacts(p.company), subject, text: `Hi,\n\n${text}\n\n${clientUrl}\n\nHotel Tech Report` }).catch(() => {});
-  // Keeps the project's ladder in step with the script: draft written, released, requests in, locked.
-  const stamp = async (event, text = '') => {
-    const before = stageOf(p);
-    const r = await applyAction(p, who, { type: 'script.stamp', event, text });
-    Object.assign(p, r.project);
-    await announce(p, who, before, r.stage, { type: 'script.stamp', event }).catch((e) => console.error('announce failed', e.message));
-  };
+  // Project-stage stamps and the "show the client" step live in lib/script-release.js (shared with the Claude connector).
+  const stamp = (event, text = '') => R.stamp(p, who, event, text);
+  const shareNow = () => R.shareLatest(p, who);
   const clientWindowOpen = () => windowOpen(p.script?.window);
-  // Shows the latest version to the client: the first time opens the review window, later ones email an update.
-  const shareNow = async () => {
-    const r = await S.share(p, who);
-    if (!p.script?.releasedAt) await stamp('released');   // opens the review window and sends the release email
-    else await toClient(`Updated script: ${p.name}`,
-      r.released ? `We've gone through your comments on the script for ${p.name} and updated it. We've replied to ${r.released === 1 ? 'your comment' : `${r.released} of your comments`} so you can see what changed.`
-        : `We've updated the script for ${p.name}. Open it to see the latest version.`);
-    return r.script;
-  };
   try {
     let script; let extra = {};
     if (s.r === 'admin') {
@@ -80,13 +65,7 @@ export async function POST(request, { params }) {
         // otherwise it replaces the current one as the next version. Optionally shown to the client at once.
         case 'import':
         case 'paste': {
-          const existing = await S.getScript(p.id);
-          if (existing?.versions?.length) script = await S.pasteVersion(p, a.text, who);
-          else {
-            script = await S.importScript(p, a.text, who);
-            await applyAction(p, who, { type: 'note', kind: 'script.imported', text: `${S.analyze(script.versions[0].text).words.toLocaleString('en-US')} spoken words` }).catch(() => {});
-            await stamp('draft', 'imported');
-          }
+          script = await R.importInto(p, a.text, who);
           if (a.share) script = await shareNow();
           break;
         }
@@ -139,6 +118,7 @@ export async function POST(request, { params }) {
         default: return Response.json({ error: 'Unknown action' }, { status: 400 });
       }
     }
+    scheduleGuideRefresh(p, who);   // a locked script that just changed (or just got locked) gets a fresh editing guide
     return Response.json({ ...view(s, script), ...extra, window: p.script?.window ? { deadline: p.script.window.deadline, closedAt: p.script.window.closedAt } : null, stage: stageOf(p) });
   } catch (e) {
     return Response.json({ error: e.message }, { status: e.status || 500 });

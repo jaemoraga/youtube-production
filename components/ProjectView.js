@@ -678,6 +678,7 @@ function GuideCard({ p, hasScript, say }) {
         <div className="step-title">Editing guide <span className="htr-only">For the editor</span></div>
         <div className="muted small">
           {busy ? 'Reading the script and the demo transcript. This takes one to three minutes; keep this page open.'
+            : d?.building ? 'Being rebuilt for the latest locked script. This takes one to three minutes; reload to see it.'
             : g ? <>Built {when(g.builtAt)} from script version {g.scriptVersion}: {g.features || 0} {g.features === 1 ? 'feature' : 'features'} located in the demo ({g.clips} {g.clips === 1 ? 'moment' : 'moments'}{g.approximate ? `, ${g.approximate} approximate` : ''}) covering {g.demo} script {g.demo === 1 ? 'line' : 'lines'}; {g.host} on camera, {g.other} with no demo footage.{d.stale ? <> <b>Out of date.</b> {d.stale}</> : null}</>
               : d?.blocker ? d.blocker
                 : 'Lists each feature the script talks about with the exact time to find it in the demo recording and the script line it belongs to, in plain language, so the editor needs no product knowledge.'}
@@ -686,7 +687,7 @@ function GuideCard({ p, hasScript, say }) {
       </div>
       <div className="row" style={{ flex: 'none' }}>
         {g && <a className="linkbtn" href={`/editor/p/${p.id}#editing-guide`}>Open in editor view</a>}
-        <button className={`btn${!g || d?.stale ? ' primary' : ''}`} disabled={busy || !d || !!d.blocker} onClick={build}>{busy ? 'Building…' : g ? 'Rebuild' : 'Build editing guide'}</button>
+        <button className={`btn${!g || d?.stale ? ' primary' : ''}`} disabled={busy || !d || !!d.blocker || d.building} onClick={build}>{busy ? 'Building…' : g ? 'Rebuild' : 'Build editing guide'}</button>
       </div>
     </section>
   );
