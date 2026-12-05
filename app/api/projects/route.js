@@ -12,7 +12,7 @@ export async function GET(request) {
     return Response.json({ projects: trash.map((p) => ({ id: p.id, name: p.name, companyName: p.companyName, deletedAt: p.deletedAt, deletedBy: p.deletedBy, expiresAt: trashExpiry(p).toISOString() })) });
   }
   let projects = await listProjects(s.r === 'client' ? { company: s.c } : {});
-  // Admins also get each script's word count and score. Reading the script here also brings the project's
+  // Admins also get each script's word count. Reading the script here also brings the project's
   // stage in step with it, so a script that finished while nobody had its page open no longer reads
   // "Materials submitted" on this list.
   const scripts = {};

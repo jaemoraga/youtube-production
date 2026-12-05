@@ -1,5 +1,6 @@
 'use client';
-// The script screen. role="admin": generate, read, edit, approve for the client, implement revisions.
+// The script screen. role="admin": import (scripts are written in Claude), read, edit, approve for the client,
+// implement revisions.
 // role="client": read the approved script, comment on any paragraph, send feedback or approve.
 import { useEffect, useRef, useState } from 'react';
 import { diffStats, wordDiff } from '@/lib/diff.js';
@@ -34,7 +35,7 @@ const STATUS = {
 const PREVIEW_MSG = 'Preview only: nothing is saved or sent.';
 
 // preview: the admin "client view" of the script page. Everything renders as the client sees it; nothing is saved or sent.
-export default function ScriptView({ projectId, project, role, initial, ai = null, suggestedWebsite = '', window: initialWindow = null, preview = false }) {
+export default function ScriptView({ projectId, project, role, initial, ai = null, window: initialWindow = null, preview = false }) {
   const admin = role === 'admin';
   const [script, setScript] = useState(initial);
   const [win, setWin] = useState(initialWindow);
@@ -52,67 +53,20 @@ export default function ScriptView({ projectId, project, role, initial, ai = nul
       if (d.window !== undefined) setWin(d.window);
       if (ok) say(typeof ok === 'function' ? ok(d) : ok);
       return d;
-    } catch (e) { setProblem(e.message); return null; }
-  };
-
-  // Generation runs one step per request; the page asks for the next one until all are written.
-  // Each step keeps running on the server even if this page loses its connection, so a dropped request
-  // (Wi-Fi or VPN change, laptop sleep, a 504) is not a failure: the page waits, checks where the run
-  // is, and carries on. It stops only when a step itself failed, or after 8 minutes with no progress.
-  const looping = useRef(false);
-  const [note, setNote] = useState('');
-  const RECOVER_MS = 8 * 60e3;
-  const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
-  const stepOnce = async () => {
-    try {
-      const res = await fetch(url, { method: 'POST', headers: { 'x-htr': '1', 'content-type': 'application/json' }, body: JSON.stringify({ type: 'step' }), cache: 'no-store' });
-      if (res.status === 401) { window.location.reload(); return { stop: true }; }
-      const data = await res.json().catch(() => ({}));
-      return { ok: res.ok, status: res.status, data };
-    } catch { return { network: true }; }
-  };
-  const doneAll = (sc) => !sc || sc.steps.every((x) => x.status === 'done');
-  const writeAll = async () => {
-    if (looping.current) return;
-    looping.current = true; setBusy('writing'); setProblem(''); setNote('');
-    let lastProgress = Date.now();
-    let doneCount = -1;
-    const progressed = (sc) => { const n = sc?.steps?.filter((x) => x.status === 'done').length ?? -1; if (n > doneCount) { doneCount = n; lastProgress = Date.now(); } };
-    for (;;) {
-      const r = await stepOnce();
-      if (r.stop) break;
-      if (r.ok) {
-        progressed(r.data.script); lastProgress = Date.now(); setNote(''); setScript(r.data.script);
-        if (doneAll(r.data.script)) { say('Script written'); break; }
-        continue;
+    } catch (e) {
+      // The import guard: the client has unanswered comments on the version they see. Ask before burying them.
+      if (e.data?.code === 'client-comments' && body.type === 'import' && !body.override
+        && window.confirm(`Warning: the client has ${e.data.comments} unanswered ${e.data.comments === 1 ? 'comment' : 'comments'} on the script they see. Importing replaces that script, and their comments stay attached to the old version.\n\nImport over their comments anyway?`)) {
+        return post({ ...body, override: true }, ok);
       }
-      // Something went wrong. Look at the run itself before deciding anything.
-      let current = null;
-      try { current = (await api(url)).script; } catch { /* still offline */ }
-      if (current) setScript(current);
-      if (doneAll(current) && current) { say('Script written'); break; }
-      const failed = current?.steps?.find((x) => x.status === 'error');
-      if (failed && !current.running) { setProblem(`${failed.title} stopped: ${failed.error || r.data?.error || 'the AI writer returned an error'}. Click Continue writing to try that step again.`); break; }
-      progressed(current);
-      if (Date.now() - lastProgress > RECOVER_MS) { setProblem(r.data?.error || 'Lost the connection for more than 8 minutes. Click Continue writing; finished steps are kept.'); break; }
-      setNote(r.network ? 'Connection dropped. The step keeps running on the server; reconnecting and carrying on…'
-        : r.status === 409 ? 'A step is still being written. Waiting for it to finish…'
-          : 'The server was slow to answer. Checking the run and carrying on…');
-      await sleep(10000);
+      setProblem(e.message); return null;
     }
-    setNote(''); looping.current = false; setBusy('');
   };
-
-  // Opening the page while a run is unfinished picks it up where it stopped (unless a step failed).
-  useEffect(() => {
-    if (admin && initial?.status === 'running' && initial.currentProcess && !initial.steps.some((x) => x.status === 'error') && !doneAll(initial)) writeAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   return (
     <div className="script-stack">
       {admin
-        ? <AdminScript {...{ script, project, ai, busy, setBusy, post, writeAll, say, suggestedWebsite, projectId, note, win }} />
+        ? <AdminScript {...{ script, project, ai, busy, setBusy, post, say, win }} />
         : <ClientScript {...{ script, setScript, projectId, url, project, busy, setBusy, post, say, win, preview }} />}
       {problem && <div className="callout script-problem"><b>That didn&apos;t work.</b> {problem}</div>}
       {toast}
@@ -121,55 +75,24 @@ export default function ScriptView({ projectId, project, role, initial, ai = nul
 }
 
 // ---------------------------------------------------------------- admin
-function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, suggestedWebsite, projectId, note, win }) {
-  const [website, setWebsite] = useState(suggestedWebsite);
-  const [productName, setProductName] = useState(project.product || '');
+function AdminScript({ script, project, ai, busy, setBusy, post, say, win }) {
   const [editing, setEditing] = useState(null);
-  const steps = script?.steps || [];
-  const done = steps.filter((s) => s.status === 'done').length;
   const v = script?.versions?.[script.versions.length - 1] || null;
   const notes = v ? notesFor(script.versions, v.n) : null;
   const run = async (key, body, ok) => { setBusy(key); const d = await post(body, ok); setBusy(''); return d; };
-  // Asks for the product name each time: a vendor with several products must be scripted by product.
-  const regenerate = async () => {
-    const vendor = (script?.vendor || '').trim().toLowerCase();
-    const last = script?.product || project.product || '';
-    const sharedNow = script?.shared?.version;
-    if (sharedNow && !window.confirm(`The client can see version ${sharedNow}. Regenerating writes a new version for you to review; the client keeps seeing version ${sharedNow}, with their comments and review window, until you click Show version to the client. Continue?`)) return;
-    const product = window.prompt('Regenerate with the current writing process. Product name to review: the product, not the company (for example Jonas Chorum, not Jonas Hospitality).', vendor && last.trim().toLowerCase() === vendor ? '' : last);
-    if (product === null || !product.trim()) return;
-    if (vendor && product.trim().toLowerCase() === vendor && !window.confirm(`"${product.trim()}" is the company name. If the company sells more than one product, review counts and pricing will be attributed to the company. Continue anyway?`)) return;
-    if (await run('regenerate', { type: 'regenerate', product: product.trim() })) writeAll();
-  };
 
-  if (!script) {
+  if (!v) {
     return (
       <section className="card pad">
-        <div className="step-title">Generate the script</div>
         <p className="muted small" style={{ marginTop: 0 }}>
-          Plans the video first (hook, case study, the three to five workflows worth showing), writes the seven sections one at a time
-          to a word budget, assembles and edits them for spoken delivery, has the draft scored independently, then makes targeted fixes.
-          It reads the client&apos;s dossier, the internal dossier and the demo transcript. Takes about 5 to 10 minutes. Keep this page open.
+          Scripts are written in Claude, not here: ask Claude to run the YouTube script process for this company. It pulls this
+          project&apos;s dossier, writes the script in ChatGPT step by step, reviews and edits it, then imports it here. You can also paste a finished script below.
         </p>
-        {!project.ready && <div className="callout" style={{ margin: '10px 0' }}>{project.blocker}</div>}
-        {!ai?.ready && <div className="callout" style={{ margin: '10px 0' }}>The AI writer is not connected yet. Add your OpenAI key as <b>OPENAI_API_KEY</b> in Vercel (Settings, Environment Variables) and redeploy. Nothing else is needed.</div>}
-        <label className="small muted" htmlFor="product">Product name (the product, not the company: for example Jonas Chorum, not Jonas Hospitality)</label>
-        <input id="product" type="text" style={{ margin: '4px 0 10px' }} value={productName} onChange={(e) => setProductName(e.target.value)} />
-        <label className="small muted" htmlFor="site">Vendor website, read for the platform overview step</label>
-        <div className="row" style={{ flexWrap: 'nowrap', marginTop: 4 }}>
-          <input id="site" type="text" placeholder="https://www.vendor.com" value={website} onChange={(e) => setWebsite(e.target.value)} />
-          <button className="btn primary" disabled={!!busy || !ai?.ready || !project.ready}
-            onClick={async () => { if (await run('start', { type: 'start', website, product: productName })) writeAll(); }}>
-            {busy ? 'Starting…' : 'Generate script'}
-          </button>
-        </div>
-        <p className="hint">Nothing is shown to the client until you approve it.</p>
-        <ImportScript busy={busy} run={run} collapsible />
+        <ImportScript busy={busy} run={run} />
       </section>
     );
   }
 
-  const writing = busy === 'writing';
   const open = script.comments.filter((c) => c.status === 'open');
   const held = script.comments.filter((c) => c.status === 'needs-decision');
   const drafted = script.comments.filter((c) => c.status === 'drafted');
@@ -177,30 +100,6 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
 
   return (
     <>
-      {(!v || script.status !== 'done') && (
-        <section className="card pad">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <div className="step-title">{writing ? (v ? `Writing version ${v.n + 1}…` : 'Writing the script…') : v ? `Version ${v.n + 1} not finished` : 'Script not finished'}</div>
-            <span className="pill st-submitted">{done} of {steps.length} steps</span>
-          </div>
-          <ol className="script-steps">
-            {steps.map((s, i) => {
-              const now = writing && i === done;
-              return <li key={s.key} className={s.status === 'done' ? 'ok' : now ? 'now' : s.status === 'error' ? 'bad' : ''}>
-                <span>{s.title}</span>
-                <span className="muted small">{s.status === 'done' ? `done${s.ms ? ` in ${Math.round(s.ms / 1000)}s` : ''}` : now ? 'writing…' : s.status === 'error' ? 'stopped' : ''}</span>
-              </li>;
-            })}
-          </ol>
-          {v && script.shared && <p className="hint">The client keeps seeing version {script.shared.version}, with their comments and review window, while this is written. The new version is yours to review before they see it.</p>}
-          {script.previous && <p className="hint">Regenerating. The previous script ran {script.previous.words.toLocaleString('en-US')} spoken words{script.previous.draftScore ? ` and its draft scored ${script.previous.draftScore}/100` : ''}; it is archived.</p>}
-          {!writing && <div className="row">{script.currentProcess ? <button className="btn primary" onClick={writeAll}>Continue writing</button> : <button className="btn primary" disabled={!!busy || !ai?.ready} onClick={regenerate}>Regenerate script</button>}
-            {!script.shared && <button className="linkbtn" onClick={() => window.confirm('Throw away what has been written and start over?') && run('reset', { type: 'reset' })}>Start over</button>}</div>}
-          {writing && note && <div className="callout" style={{ marginTop: 10 }}>{note}</div>}
-          {writing && <p className="hint">Keep this page open. A dropped connection no longer stops the run: the page reconnects and carries on. If you close the page, reopening it picks up where it left off.</p>}
-        </section>
-      )}
-
       {v && (
         <>
           {script.analysis && (
@@ -225,13 +124,13 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
                   : drafted.length ? `Nothing has been sent. Read version ${v.n} and the ${drafted.length === 1 ? 'reply' : `${drafted.length} replies`} below, change anything you like, then approve to send the script and the replies together.`
                   : sharedV ? <>Shared <When at={script.shared.at} />. {sharedV < v.n ? `You have a newer version (${v.n}) they have not seen.` : 'They can comment on any paragraph.'}</>
                     : 'Read it, edit anything you like, then approve it. The client is emailed a link when you do. They see the script without the demo timestamps.'}
+                {sharedV && v.n > sharedV && script.pendingClientComments > 0 && <div className="callout" style={{ marginTop: 8 }}>Warning: the client has {script.pendingClientComments} unanswered {script.pendingClientComments === 1 ? 'comment' : 'comments'} on version {sharedV}. Showing them version {v.n} replaces the script they commented on.</div>}
               </div>
             </div>
             <div className="row">
-              {(!sharedV || sharedV < v.n || drafted.length > 0) && <button className="btn ok" disabled={!!busy} onClick={() => run('share', { type: 'share' }, 'Shared. The client was emailed.')}>{drafted.length ? 'Approve and send revisions to client' : sharedV ? `Show version ${v.n} to the client` : 'Approve and show to client'}</button>}
+              {(!sharedV || sharedV < v.n || drafted.length > 0) && <button className="btn ok" disabled={!!busy} onClick={() => run('share', { type: 'share' }, sharedV && !drafted.length ? 'Shown to the client.' : 'Shared. The client was emailed.')}>{drafted.length ? 'Approve and send revisions to client' : sharedV ? `Show version ${v.n} to the client` : 'Approve and show to client'}</button>}
               {sharedV && !script.client?.approvedAt && <button className="linkbtn" disabled={!!busy} onClick={() => run('unshare', { type: 'unshare' }, 'Hidden from the client')}>Hide from client</button>}
               {sharedV && win && <ShotClock window={win} label="send edit requests" compact />}
-              {!script.client?.approvedAt && script.status === 'done' && <button className="btn" disabled={!!busy || !ai?.ready} title={sharedV ? 'Write a new version with the current process. The client keeps seeing their version until you show them the new one.' : 'Write the whole script again with the current process. The current one is archived.'} onClick={regenerate}>{busy === 'regenerate' ? 'Starting…' : 'Regenerate script'}</button>}
             </div>
           </section>
 
@@ -254,9 +153,7 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
             </section>
           )}
 
-          {!script.client?.approvedAt && script.status === 'done' && <Rework {...{ script, v, sharedV, busy, run, ai }} />}
-
-          <Quality script={script} v={v} />
+          {!script.client?.approvedAt && <section className="card pad"><ImportScript busy={busy} run={run} sharedV={sharedV} nextN={script.versions.length + 1} /></section>}
 
           <Versions script={script} />
 
@@ -291,18 +188,6 @@ function AdminScript({ script, project, ai, busy, setBusy, post, writeAll, say, 
 
           <Earlier comments={script.comments} version={v.n} admin />
 
-          <details className="card pad script-how">
-            <summary>How it was written <span className="muted">· {steps.length} steps · {script.model}</span></summary>
-            <p className="muted small">Each step&apos;s full answer, including its grade and critique. {script.websiteRead ? `The website ${script.website} was read for the platform overview.` : 'The vendor website could not be read, so the platform overview used the dossiers and transcript.'}</p>
-            {steps.map((s) => (
-              <details key={s.key} className="script-step">
-                <summary>{s.title}</summary>
-                <pre>{s.output}</pre>
-                {!sharedV && script.currentProcess && <button className="linkbtn" disabled={!!busy} onClick={async () => { if (window.confirm(`Write "${s.title}" and every step after it again? The current script is replaced.`) && await run('redo', { type: 'redo', key: s.key })) writeAll(); }}>Write this step and everything after it again</button>}
-              </details>
-            ))}
-            {!sharedV && <button className="linkbtn" disabled={!!busy} onClick={() => window.confirm('Delete this script and start over?') && run('reset', { type: 'reset' })}>Start over</button>}
-          </details>
         </>
       )}
     </>
@@ -327,8 +212,7 @@ function Drafted({ c, busy, run }) {
   );
 }
 
-// Length against budget, the independent score of the draft, and the app's own checks.
-// A script written somewhere else (a Google Doc, an AI chat), pasted in and laid out for the client.
+// A script written in Claude (or a Google Doc), pasted in and laid out for the client.
 // With no script yet it becomes version 1; otherwise it replaces the current script as the next version.
 // The preview shows what was recognised before anything is saved.
 function ImportScript({ busy, run, sharedV = null, nextN = 1, collapsible = false }) {
@@ -338,14 +222,14 @@ function ImportScript({ busy, run, sharedV = null, nextN = 1, collapsible = fals
   const pv = text.trim().length >= 50 ? previewFormat(text) : null;
   if (!open) return <p className="small" style={{ margin: '14px 0 0' }}>Already have a script that was written somewhere else? <button className="linkbtn" style={{ padding: 0 }} onClick={() => setOpen(true)}>Import it</button></p>;
   const save = async () => {
-    if (showNow && !window.confirm(sharedV ? `Import this script and show it to the client now as version ${nextN}? They are emailed that the script was updated.` : 'Import this script and show it to the client now? They are emailed a link and their review window opens.')) return;
+    if (showNow && !sharedV && !window.confirm('Import this script and show it to the client now? They are emailed a link and their review window opens.')) return;
     const d = await run('import', { type: 'import', text, share: showNow }, showNow ? `Imported as version ${nextN} and shown to the client.` : `Imported as version ${nextN}. Not shown to the client.`);
     if (d) { setText(''); setShowNow(false); if (collapsible) setOpen(false); }
   };
   return (
     <div style={{ marginTop: collapsible ? 14 : 0 }}>
       <div className="step-title">Import a script</div>
-      <p className="muted small" style={{ marginTop: 0 }}>Copy the script from a Google Doc or an AI chat and paste it here. The app lays it out for the client: section names in any form become the standard sections, chat lines before and after the script are dropped, every paragraph is separated, and demo timestamps like [12:28] are kept for the editor and hidden from the client. The words are not changed. {nextN > 1 ? `It replaces the current script as version ${nextN}; earlier versions stay under Versions.` : 'It is saved as version 1.'}</p>
+      <p className="muted small" style={{ marginTop: 0 }}>Claude imports scripts here when it finishes the YouTube script process. To do it by hand, paste the finished script. The app lays it out for the client: section names in any form become the standard sections, chat lines before and after the script are dropped, every paragraph is separated, and demo timestamps like [12:28] are kept for the editor and hidden from the client. The words are not changed. {nextN > 1 ? `It replaces the current script as version ${nextN}; earlier versions stay under Versions.` : 'It is saved as version 1.'}</p>
       <textarea className="script-edit" style={{ minHeight: 160 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the script here" />
       {pv && (
         <div className="small" style={{ margin: '6px 0 10px' }}>
@@ -367,38 +251,6 @@ function ImportScript({ busy, run, sharedV = null, nextN = 1, collapsible = fals
         {collapsible && <button className="linkbtn" onClick={() => setOpen(false)}>Cancel</button>}
       </div>
     </div>
-  );
-}
-
-function Quality({ script, v }) {
-  const a = script.analysis;
-  if (!a?.sections?.length) return null;
-  const before = v.draft?.sections || [];
-  return (
-    <section className="card pad">
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <div className="step-title">Length and quality</div>
-        <span className="muted small">{a.words.toLocaleString('en-US')} spoken words · about {a.runtime} at 140 words a minute · budget allows up to {a.target}</span>
-      </div>
-      <table className="script-budget">
-        <thead><tr><th>Section</th><th>Words</th><th>Budget</th>{before.length > 0 && v.source === 'generated' && <th>Before fixes</th>}</tr></thead>
-        <tbody>
-          {a.sections.map((x, i) => (
-            <tr key={i} className={script.imported ? '' : x.over ? 'over' : x.under ? 'under' : ''}>
-              <td>{x.label}</td><td>{x.words}</td><td>{x.max ? `${x.min} to ${x.max}` : ''}</td>
-              {before.length > 0 && v.source === 'generated' && <td className="muted">{before.find((b) => b.id === x.id)?.words ?? ''}</td>}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {v.draftScore && <p className="small" style={{ margin: '10px 0 0' }}><b>Independent score of the draft: {v.draftScore}/100.</b> <span className="muted">Scored in a separate conversation before the final fixes, so the finished script should be better than this number. The full scorecard is under How it was written.</span></p>}
-      {script.imported ? <p className="small muted" style={{ margin: '8px 0 0' }}>This script was written outside the app and imported, so the app&apos;s writing checks were not run on it.</p>
-        : script.checks.length > 0
-        ? <ul className="script-checks">{script.checks.map((c, i) => <li key={i}>{c}</li>)}</ul>
-        : <p className="small muted" style={{ margin: '8px 0 0' }}>Checks passed: every section is within budget, no ruled-out phrases, one review count throughout, ends on a verdict or call to action.</p>}
-      {!script.currentProcess && !script.imported && <p className="hint">Written with the earlier process. Click Regenerate script at the top to rewrite it with the current one; the old run is kept in the archive.</p>}
-      {script.previous && v.source === 'generated' && <p className="small muted" style={{ margin: '8px 0 0' }}>Previous run: {script.previous.words.toLocaleString('en-US')} spoken words{script.previous.draftScore ? `, draft scored ${script.previous.draftScore}/100` : ''}{script.previous.pipeline !== script.pipeline ? ', earlier writing process' : ''}. Archived.</p>}
-    </section>
   );
 }
 
@@ -439,39 +291,8 @@ function Redline({ before, after }) {
   return runs.map((r, i) => (r.t === 'eq' ? <span key={i}>{r.s}</span> : r.t === 'del' ? <del key={i}>{r.s}</del> : <ins key={i}>{r.s}</ins>));
 }
 
-const SOURCE = { generated: 'written by the app', imported: 'imported', edit: 'edited by hand', revision: 'client revisions', prompt: 'revised with a prompt', pasted: 'imported' };
+const SOURCE = { generated: 'written by the app (old process)', imported: 'imported', edit: 'edited by hand', revision: 'client revisions', prompt: 'revised with a prompt (old process)', pasted: 'imported' };
 
-// Two ways for HTR to change the script without the full writing process: a script written elsewhere,
-// imported over the current one, or one instruction worked through the whole script by the AI editor.
-function Rework({ script, v, sharedV, busy, run, ai }) {
-  const [prompt, setPrompt] = useState('');
-  const last = v.source === 'prompt' ? v : null;
-  const revise = async () => {
-    const d = await run('prompt', { type: 'prompt', prompt }, (d) => (d.changed ? `Saved as version ${d.version}. Nothing was sent to the client.` : 'The AI editor made no changes.'));
-    if (d) setPrompt('');
-  };
-  return (
-    <>
-    <section className="card pad"><ImportScript busy={busy} run={run} sharedV={sharedV} nextN={script.versions.length + 1} /></section>
-    <section className="card pad">
-      <div className="step-title">Revise with a prompt</div>
-      <div className="muted small">Tell the AI editor what to change. It works your instruction through the whole script, leaves everything else as it is, and saves the result as version {script.versions.length + 1}. {sharedV ? `The client keeps seeing version ${sharedV} until you show them the new one.` : 'Nothing is shown to the client.'} Takes a minute or two.</div>
-      <textarea className="script-edit" style={{ minHeight: 110, marginTop: 10 }} value={prompt} onChange={(e) => setPrompt(e.target.value)}
-        placeholder="For example: Cut the hedging. Remove every “verify before buying” line and state supported points plainly. Use 55 reviews everywhere." />
-      <div className="row">
-        <button className="btn primary" disabled={!!busy || !ai?.ready || prompt.trim().length < 5} onClick={revise}>{busy === 'prompt' ? 'Revising the script…' : 'Revise script'}</button>
-        {!ai?.ready && <span className="hint" style={{ margin: 0 }}>The AI writer is not connected.</span>}
-      </div>
-      {last?.prompt && (
-        <div className="msg" style={{ marginTop: 12 }}>
-          <div className="small"><b>Version {last.n} came from your prompt:</b> <span className="muted">{last.prompt}</span></div>
-          {last.changes && <pre className="script-notes" style={{ marginTop: 8 }}>{last.changes}</pre>}
-        </div>
-      )}
-    </section>
-    </>
-  );
-}
 function Versions({ script, show = (t) => t }) {
   const vs = script.versions || [];
   const sharedV = script.shared?.version || null;
