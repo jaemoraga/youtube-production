@@ -6,6 +6,7 @@ import TopBar from '@/components/TopBar.js';
 import { bytesText } from '@/lib/format-bytes.js';
 import { GUIDE_FORMAT, partName, scriptParagraphs } from '@/lib/guide-shared.js';
 import { editorScript, getGuide, staleReason } from '@/lib/guide.js';
+import { scheduleGuideRefresh } from '@/lib/guide-refresh.js';
 import { forRole, getProject, projectStatus, videoParts } from '@/lib/projects.js';
 import { STAGE } from '@/lib/stages.js';
 import { getScript } from '@/lib/script.js';
@@ -13,6 +14,8 @@ import { requirePage } from '@/lib/session.js';
 import { syncJob } from '@/lib/jobs.js';
 import { getCompanies, getJob, readJSON, transcriptPath } from '@/lib/store.js';
 import { channelFeed } from '@/lib/youtube.js';
+
+export const maxDuration = 300;   // room for a background guide rebuild (scheduleGuideRefresh)
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Editor · Hotel Tech Report' };
@@ -49,6 +52,7 @@ export default async function EditorProject({ params }) {
   const feed = company?.youtubeChannelId ? await channelFeed(company.youtubeChannelId) : null;
   const day = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
   const stale = stored ? staleReason(stored, script, p) : null;
+  if (!guide || stale) scheduleGuideRefresh(p);   // locked script with no current guide: build it now, in the background
   const names = videos.map((x) => ({ label: x.part.label || '', filename: x.job.title || x.job.filename }));
 
   return (
@@ -111,11 +115,11 @@ export default async function EditorProject({ params }) {
 
       <div style={{ marginTop: 16 }}>
         {guide && v
-          ? <EditingGuide guide={guide} paragraphs={scriptParagraphs(guide.scriptVersion === v.n ? v.text : script.versions[guide.scriptVersion - 1]?.text || v.text)} parts={names} company={p.companyName} stale={stale} approved={guide.scriptVersion === v.n && v.approved} />
+          ? <EditingGuide guide={guide} paragraphs={scriptParagraphs(guide.scriptVersion === v.n ? v.text : script.versions[guide.scriptVersion - 1]?.text || v.text)} parts={names} company={p.companyName} stale={stale && `${stale} ${p.script?.lockedAt ? 'A new guide is being built for the locked script; reload this page in a few minutes.' : 'A new guide will be built when the script is locked for filming.'}`} approved={guide.scriptVersion === v.n && v.approved} />
           : (
             <section className="card pad" id="editing-guide">
               <div className="step-title">Editing guide: script matched to the demo recording</div>
-              <p className="muted small" style={{ margin: 0 }}>{!v ? 'The script has not been written yet.' : stored ? 'The guide is being redone. Check back soon.' : 'Hotel Tech Report has not built the guide for this project yet. Check back soon, or ask them for it.'}</p>
+              <p className="muted small" style={{ margin: 0 }}>{!v ? 'The script has not been written yet.' : !p.script?.lockedAt ? 'The guide is built once the script is locked for filming, so it always matches the final script.' : stored ? 'The guide is being rebuilt for the latest script. Check back in a few minutes.' : 'The guide is being built from the locked script. Check back in a few minutes.'}</p>
             </section>
           )}
       </div>

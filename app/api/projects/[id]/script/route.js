@@ -7,6 +7,7 @@ import { getProject } from '@/lib/projects.js';
 import { importScriptVersion, shareScript, stampScript } from '@/lib/script-actions.js';
 import { stageOf, windowOpen } from '@/lib/stages.js';
 import * as S from '@/lib/script.js';
+import { scheduleGuideRefresh } from '@/lib/guide-refresh.js';
 import { guard } from '@/lib/session.js';
 
 export const dynamic = 'force-dynamic';
@@ -95,6 +96,7 @@ export async function POST(request, { params }) {
         default: return Response.json({ error: 'Unknown action' }, { status: 400 });
       }
     }
+    scheduleGuideRefresh(p, who);   // a locked script that just changed (or just got locked) gets a fresh editing guide
     return Response.json({ ...view(s, script), ...extra, window: p.script?.window ? { deadline: p.script.window.deadline, closedAt: p.script.window.closedAt } : null, stage: stageOf(p) });
   } catch (e) {
     return Response.json({ error: e.message, ...(e.code ? { code: e.code, comments: e.comments } : {}) }, { status: e.status || 500 });

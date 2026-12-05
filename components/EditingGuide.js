@@ -70,7 +70,7 @@ export default function EditingGuide({ guide, paragraphs, parts, company, stale,
         <input type="search" placeholder="Search for a feature: report, WhatsApp, phone, inbox…" value={q} onChange={(e) => { setQ(e.target.value); setTab('features'); }} aria-label="Search features" />
         {q && <button className="linkbtn" onClick={() => setQ('')}>Clear</button>}
       </div>
-      {stale && <div className="callout" style={{ margin: '0 18px 12px' }}><b>This guide may be out of date.</b> {stale} Ask Hotel Tech Report to rebuild it.</div>}
+      {stale && <div className="callout" style={{ margin: '0 18px 12px' }}><b>This guide is out of date.</b> {stale}</div>}
 
       <div className="guide-tabs">
         <button className={tab === 'features' ? 'on' : ''} onClick={() => setTab('features')}>Features <span>{features.length}</span></button>

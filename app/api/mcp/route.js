@@ -10,9 +10,10 @@ import { getProject, listProjects } from '@/lib/projects.js';
 import { importScriptVersion } from '@/lib/script-actions.js';
 import * as S from '@/lib/script.js';
 import { STAGE } from '@/lib/stages.js';
+import { scheduleGuideRefresh } from '@/lib/guide-refresh.js';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 300;   // a locked script's editing guide is rebuilt after an import (scheduleGuideRefresh)
 
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const TOOLS = [
@@ -119,10 +120,12 @@ async function importTool({ project_id = '', script = '', show_to_client = false
     if (e.code === 'client-comments') return `NOT IMPORTED. Warning: ${e.message} Tell Jordan before doing anything else. Only if he says to import over the client's comments, call import_youtube_script again with override_client_comments: true.`;
     throw e;
   }
+  scheduleGuideRefresh(p, who);   // locked for filming: the editing guide is rebuilt from this version
   const v = S.current(r.script);
   const words = S.analyze(v.text).words.toLocaleString('en-US');
   const seen = r.script.shared ? `The client sees version ${r.script.shared.version}${r.shared ? (r.shared.emailed ? ' and was emailed' : ' (no email: later versions are swapped in quietly)') : ''}.` : 'Not shown to the client.';
-  return `Imported into ${p.companyName} as version ${v.n} (${words} spoken words). ${seen}\nScript page: ${siteUrl()}/admin/projects/${p.id}/script`;
+  const guide = p.script?.lockedAt ? ' The script is locked for filming, so the editing guide is being rebuilt from this version.' : '';
+  return `Imported into ${p.companyName} as version ${v.n} (${words} spoken words). ${seen}${guide}\nScript page: ${siteUrl()}/admin/projects/${p.id}/script`;
 }
 
 const rpc = (id, result) => ({ jsonrpc: '2.0', id, result });
