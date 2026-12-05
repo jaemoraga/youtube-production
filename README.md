@@ -115,8 +115,8 @@ an admin can fill the checklist from the project page. None of this emails the c
 
 - **Add for the client.** Paste the dossier link, drop in brand files, or upload the video on each step.
 - **Received outside the app.** Closes a step with a note saying where the material is (HTR only sees the note).
-- **Video in several files.** Add each part; every part gets its own transcript and editor link, and script
-  generation reads them all in order.
+- **Video in several files.** Add each part; every part gets its own transcript and editor link, and the
+  research pack (Export materials, and the Claude connector's dossier) includes them all in order.
 - **Add a person.** Under *People at the client*, add a name and work email. No email is sent. They can sign in
   with that address and land in the project, and colleagues on the same email domain join the same company.
 - **Import a script.** On the Script page, paste a script written elsewhere. It is saved as version 1, hidden
@@ -206,14 +206,16 @@ shows delivered only. An admin can run the clock by hand by opening `/api/cron/c
    Claude uses). The app keeps the connection, encrypted, and renews it on its own. Optional
    overrides: `HTR_MCP_URL` (defaults to `https://admin-mcp.hoteltechreport.com/mcp/htr`) and
    `HTR_MCP_KEY` (a fixed admin API key, used instead of the sign-in when set).
-   **Script writing.** Add `OPENAI_API_KEY` (an OpenAI API key) to turn on **Generate script**.
+   **Scripts are written in Claude, not in the app.** The youtube-review-script skill pulls the project's
+   dossier through the Claude connector (`get_youtube_dossier`), runs the prompt doc in ChatGPT step by
+   step, has three reviewers read it twice with fixes in between, makes the last edits by hand, and
+   imports the result with `import_youtube_script` (or paste it under **Import a script**). Importing over
+   a version the client has unanswered comments on is refused unless you confirm it. The app has no
+   script generation, word budgets or scores any more; it shows the spoken word count and runtime.
+   `OPENAI_API_KEY` is still used by **Implement revisions** (client comments) and the editor guide.
    Optional: `SCRIPT_MODEL` (defaults to `gpt-6.1-sol`) and `SCRIPT_REASONING` (reasoning effort).
-   `ANTHROPIC_API_KEY` is used instead only when no OpenAI key is set.
-   How scripts are written lives in two files: `lib/script-pipeline.js` (the steps and their prompts:
-   plan, seven sections, assemble, spoken edit, independent score, targeted revision) and
-   `lib/script-config.js` (word budgets, scoring weights, ruled-out phrases; `SCRIPT_BUDGETS` overrides
-   budgets). The editorial standards and the client revisions prompt still come from
-   `prompts/youtube-review-prompts.md`; after replacing that file run `node scripts/build-prompts.mjs`.
+   The client revisions prompt comes from `prompts/youtube-review-prompts.md`; after replacing that
+   file run `node scripts/build-prompts.mjs`.
 4. **Redeploy.** Everyone is signed out once (new session cookie). From then on admins use email
    codes and `ADMIN_PASSWORD` stops working.
 

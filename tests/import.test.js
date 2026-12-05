@@ -50,14 +50,9 @@ test('an imported script is version 1, hidden from the client, and follows the n
   assert.equal(s.shared, null);
   assert.equal(S.forClient(s), null, 'the client sees nothing until it is approved');
   const view = S.forAdmin(s);
-  assert.deepEqual(view.checks, []);
+  assert.equal(view.checks, undefined, 'no automated ratings or checks');
   assert.ok(view.analysis.words > 80);
-  assert.equal(view.analysis.sections.length, 4);
   await assert.rejects(S.importScript(project, md, who), /already has a script/);
-
-  // Regenerate must refuse before it removes anything when the project cannot generate a script.
-  await assert.rejects(S.regenerateScript(project, { who }), /cannot write this script yet/);
-  assert.equal((await S.getScript(project.id)).versions.length, 1, 'the imported script is still there');
 
   const edited = await S.saveEdit(project, `${s.versions[0].text}\n\nOne more closing line for the camera.`, who);
   assert.equal(edited.versions.length, 2);

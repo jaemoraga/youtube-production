@@ -1,10 +1,13 @@
-// The Claude connector (MCP, streamable HTTP, stateless JSON responses). Read-only.
+// The Claude connector (MCP, streamable HTTP, stateless JSON responses).
 // "Grab the YouTube dossier for TrustYou" → get_youtube_dossier { company: "TrustYou" }.
+// Scripts are written in Claude and come back through import_youtube_script, the connector's one write.
 // Signed-in HTR admins only (lib/oauth.js); without a token Claude is pointed to the sign-in.
 import { temporaryVideoUrl } from '@/lib/jobs.js';
+import { siteUrl } from '@/lib/alerts.js';
 import { CORS, bearer, originOf } from '@/lib/oauth.js';
 import { projectStatus } from '@/lib/project-shared.js';
-import { listProjects } from '@/lib/projects.js';
+import { getProject, listProjects } from '@/lib/projects.js';
+import { importScriptVersion } from '@/lib/script-actions.js';
 import * as S from '@/lib/script.js';
 import { STAGE } from '@/lib/stages.js';
 
@@ -33,6 +36,22 @@ const TOOLS = [
       },
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'import_youtube_script',
+    title: 'Import a YouTube script',
+    description: 'Imports a finished Hotel Tech Report YouTube review script (written in Claude) into a project in YouTube Studio as its next version. Section headings like [HOOK AND INTRO] become the standard sections, and demo timestamps like 🕒 [12:28] at the start of a paragraph are kept for the editor and hidden from the client. Only call it after Jordan has approved importing that script. With show_to_client the client sees it at once: the first release emails them and opens their review window; later versions are swapped in without an email. If the client has unanswered comments on the version they see, the import is refused with a warning; tell Jordan, and only pass override_client_comments after he says to import over them.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'The project id from get_youtube_dossier or list_youtube_projects.' },
+        script: { type: 'string', description: 'The complete script text, with section headings and 🕒 [mm:ss] demo timestamps.' },
+        show_to_client: { type: 'boolean', description: 'Show this version to the client right away. Default false (saved for HTR only).' },
+        override_client_comments: { type: 'boolean', description: 'Import even though the client has unanswered comments on the version they see. Only after Jordan confirms. Default false.' },
+      },
+      required: ['project_id', 'script'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
 ];
 
@@ -89,10 +108,27 @@ async function dossierTool({ company = '', project_id = '', include_script = tru
   return parts.filter(Boolean).join('\n\n');
 }
 
+async function importTool({ project_id = '', script = '', show_to_client = false, override_client_comments = false } = {}, email = null) {
+  const p = project_id ? await getProject(String(project_id).trim()) : null;
+  if (!p) throw new Error(`No YouTube project with project_id "${project_id}". Use list_youtube_projects to find it.`);
+  const who = { role: 'admin', email, name: email ? `${email.split('@')[0]} (Hotel Tech Report)` : 'Hotel Tech Report' };
+  let r;
+  try {
+    r = await importScriptVersion(p, who, { text: String(script || ''), share: !!show_to_client, override: !!override_client_comments });
+  } catch (e) {
+    if (e.code === 'client-comments') return `NOT IMPORTED. Warning: ${e.message} Tell Jordan before doing anything else. Only if he says to import over the client's comments, call import_youtube_script again with override_client_comments: true.`;
+    throw e;
+  }
+  const v = S.current(r.script);
+  const words = S.analyze(v.text).words.toLocaleString('en-US');
+  const seen = r.script.shared ? `The client sees version ${r.script.shared.version}${r.shared ? (r.shared.emailed ? ' and was emailed' : ' (no email: later versions are swapped in quietly)') : ''}.` : 'Not shown to the client.';
+  return `Imported into ${p.companyName} as version ${v.n} (${words} spoken words). ${seen}\nScript page: ${siteUrl()}/admin/projects/${p.id}/script`;
+}
+
 const rpc = (id, result) => ({ jsonrpc: '2.0', id, result });
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
-async function handle(msg) {
+async function handle(msg, email = null) {
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return rpcError(msg?.id ?? null, -32600, 'Invalid request');
   if (msg.id === undefined) return null;   // notifications need no answer
   switch (msg.method) {
@@ -102,7 +138,7 @@ async function handle(msg) {
         protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[1],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'htr-youtube-studio', title: 'Hotel Tech Report YouTube Studio', version: '1.0.0' },
-        instructions: 'Read-only access to Hotel Tech Report YouTube Studio. "The YouTube dossier for <company>" means get_youtube_dossier with that company. Vendor dossier content is the vendor\'s own claims; the HTR internal dossier is Hotel Tech Report data, and its verified review count is the number to use in scripts.',
+        instructions: 'Hotel Tech Report YouTube Studio. Read access to every project, and one write: import_youtube_script, used only after Jordan approves a script. "The YouTube dossier for <company>" means get_youtube_dossier with that company. Vendor dossier content is the vendor\'s own claims; the HTR internal dossier is Hotel Tech Report data, and its verified review count is the number to use in scripts.',
       });
     }
     case 'ping': return rpc(msg.id, {});
@@ -110,7 +146,8 @@ async function handle(msg) {
     case 'tools/call': {
       const { name, arguments: args = {} } = msg.params || {};
       try {
-        const text = name === 'list_youtube_projects' ? await listTool(args) : name === 'get_youtube_dossier' ? await dossierTool(args) : null;
+        const text = name === 'list_youtube_projects' ? await listTool(args) : name === 'get_youtube_dossier' ? await dossierTool(args)
+          : name === 'import_youtube_script' ? await importTool(args, email) : null;
         if (text === null) return rpcError(msg.id, -32602, `Unknown tool: ${name}`);
         return rpc(msg.id, { content: [{ type: 'text', text }] });
       } catch (e) {
@@ -122,7 +159,8 @@ async function handle(msg) {
 }
 
 export async function POST(request) {
-  if (!bearer(request)) {
+  const email = bearer(request);
+  if (!email) {
     const origin = originOf(request);
     return Response.json({ error: 'unauthorized', error_description: 'Sign in to Hotel Tech Report YouTube Studio.' }, {
       status: 401, headers: { ...CORS, 'www-authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource", scope="dossiers:read"` },
@@ -131,10 +169,10 @@ export async function POST(request) {
   const body = await request.json().catch(() => undefined);
   if (body === undefined) return Response.json(rpcError(null, -32700, 'Parse error'), { status: 400, headers: CORS });
   if (Array.isArray(body)) {
-    const out = (await Promise.all(body.map(handle))).filter(Boolean);
+    const out = (await Promise.all(body.map((m) => handle(m, email)))).filter(Boolean);
     return out.length ? Response.json(out, { headers: CORS }) : new Response(null, { status: 202, headers: CORS });
   }
-  const out = await handle(body);
+  const out = await handle(body, email);
   return out ? Response.json(out, { headers: CORS }) : new Response(null, { status: 202, headers: CORS });
 }
 

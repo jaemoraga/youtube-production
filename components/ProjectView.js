@@ -75,12 +75,12 @@ export default function ProjectView({ initial, role, templateUrl, jobs = [], htr
       <div>
         <div className="step-title">Script</div>
         <div className="muted small">{script?.line || (materials === 'scripting'
-          ? 'Everything is in. Generate the script from the two dossiers and the demo transcript.'
-          : 'The app writes the script once the checklist and the internal dossier are done. A script that was written somewhere else can be imported at any time.')}</div>
+          ? 'Everything is in. Ask Claude to run the YouTube script process for this company; it imports the finished script here.'
+          : 'Scripts are written in Claude once the checklist and the internal dossier are done, then imported here.')}</div>
       </div>
       <div className="row" style={{ flexWrap: 'nowrap' }}>
         <ExportMaterials p={p} say={say} />
-        <a className={`btn${script || materials === 'scripting' ? ' primary' : ''}`} href={`/admin/projects/${p.id}/script`}>{script ? 'Open script' : materials === 'scripting' ? 'Generate script' : 'Import a script'}</a>
+        <a className={`btn${script || materials === 'scripting' ? ' primary' : ''}`} href={`/admin/projects/${p.id}/script`}>{script ? 'Open script' : 'Import a script'}</a>
       </div>
     </section>
   );
