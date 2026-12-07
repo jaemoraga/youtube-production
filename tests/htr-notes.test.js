@@ -81,3 +81,44 @@ test('HTR notes reach the client only with the version they are on, and never en
   assert.equal(S.forClient(s).comments.length, 0);
   assert.equal(S.forClient(await S.getScript(project.id)).comments.length, 0, 'the backup copy does not bring it back');
 });
+
+test('HTR answers each client comment; answers reach the client with the version, beside the text they are about', async () => {
+  const pr = { id: 'answers000000001', companyName: 'Chatlyn', items: {} };
+  await S.importScript(pr, script, admin);
+  await S.share(pr, admin);
+  let s = await S.addComment(pr, client, { para: 3, quote: 'ninety-three percent', text: 'Please add the 6% figure too.' });
+  const c1 = s.comments.at(-1).id;
+  s = await S.addComment(pr, client, { para: 1, text: 'Say forty butlers.' });
+  const c2 = s.comments.at(-1).id;
+  s = await S.addComment(pr, client, { para: 4, text: 'Tighten this.' });
+  const c3 = s.comments.at(-1).id;
+
+  await assert.rejects(S.answerComment(pr, admin, c2, { decision: 'declined' }), /Explain/);
+  await assert.rejects(S.answerComment(pr, admin, c2, { decision: 'maybe' }), /implemented, our-way or declined/);
+  await S.answerComment(pr, admin, c1, { decision: 'our-way', reply: 'We focused on what IMLAUER achieved with chatlyn rather than claims about other vendors.' });
+  await S.answerComment(pr, admin, c2, { decision: 'declined', reply: 'Your case study says thirty, so we kept thirty.' });
+  await S.answerComment(pr, admin, c3, { decision: 'implemented' });
+  s = await S.getScript(pr.id);
+  assert.equal(S.unresolvedClientComments(s).length, 0, 'answered comments no longer block an import');
+  assert.ok(S.forClient(s).comments.every((c) => c.status === 'open' && !c.reply), 'nothing reaches the client before the version is shown');
+
+  // The new version goes out with the answers.
+  await S.pasteVersion(pr, script.replace('Same platform, opposite choices.', 'Same platform, two choices.'), admin);
+  await S.share(pr, admin);
+  s = await S.getScript(pr.id);
+  const seen = S.forClient(s);
+  assert.equal(seen.version, 2);
+  const byId = Object.fromEntries(seen.comments.map((c) => [c.id, c]));
+  assert.deepEqual([byId[c1].status, byId[c1].decision], ['implemented', 'our-way']);
+  assert.deepEqual([byId[c2].status, byId[c2].reply], ['declined', 'Your case study says thirty, so we kept thirty.']);
+  assert.equal(byId[c3].reply, 'Done.');
+  assert.deepEqual(byId[c1].carried, { version: 2, para: 3, quote: 'ninety-three percent' }, 'still beside the words it was about');
+  assert.equal(byId[c3].carried.para, null, 'its paragraph was rewritten, so it shows with the old passage');
+  await assert.rejects(S.answerComment(pr, admin, c1, { decision: 'implemented' }), /already been answered/);
+
+  // The client can reply to an answer; the reply is a new request in the same place, threaded under it.
+  s = await S.addComment(pr, client, { text: 'Fair enough, thanks.', replyTo: c2 });
+  const r = s.comments.at(-1);
+  assert.deepEqual([r.replyTo, r.para, r.version, r.status], [c2, 1, 2, 'open']);
+  await assert.rejects(S.addComment(pr, client, { text: 'x', replyTo: c3 + 'nope' }), /can no longer be replied to/);
+});

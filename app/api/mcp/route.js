@@ -8,7 +8,7 @@ import { siteUrl } from '@/lib/alerts.js';
 import { CORS, bearer, originOf } from '@/lib/oauth.js';
 import { projectStatus } from '@/lib/project-shared.js';
 import { getProject, listProjects } from '@/lib/projects.js';
-import { addScriptNote, importScriptVersion } from '@/lib/script-actions.js';
+import { addScriptNote, importScriptVersion, shareScript } from '@/lib/script-actions.js';
 import * as S from '@/lib/script.js';
 import { STAGE } from '@/lib/stages.js';
 import { scheduleGuideRefresh } from '@/lib/guide-refresh.js';
@@ -70,6 +70,29 @@ const TOOLS = [
       },
       required: ['project_id', 'comment'],
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'answer_youtube_script_comment',
+    title: 'Answer a client comment on a YouTube script',
+    description: 'Records Hotel Tech Report\'s answer to one client comment on a script, the way HTR replies to each comment when it sends a new version: decision "implemented" (done as asked; reply optional, defaults to "Done."), "our-way" (implemented, but differently from what they asked; reply explains why, kindly) or "declined" (not implemented; reply explains why, kindly). Get comment ids from get_youtube_dossier. Answers are not sent on their own: they wait with the draft and reach the client, beside the new version, when it is shown to them (import_youtube_script with show_to_client, or release_youtube_script_answers if the client already sees the latest version). An answer can be changed until it is sent. Only after Jordan has approved the answers. Write replies in plain text, friendly, no em dashes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'The project id.' },
+        comment_id: { type: 'string', description: 'The client comment id, from get_youtube_dossier.' },
+        decision: { type: 'string', enum: ['implemented', 'our-way', 'declined'], description: 'How the comment was handled.' },
+        reply: { type: 'string', description: 'The reply the client reads. Required for our-way and declined.' },
+      },
+      required: ['project_id', 'comment_id', 'decision'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'release_youtube_script_answers',
+    title: 'Send answers to the client',
+    description: 'Shows the client the latest script version together with every answered comment, and emails them that their comments were answered. Use it when the answers are ready and no new script is being imported (import_youtube_script with show_to_client does the same in one step). Only after Jordan says to send.',
+    inputSchema: { type: 'object', properties: { project_id: { type: 'string', description: 'The project id.' } }, required: ['project_id'] },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
@@ -135,8 +158,9 @@ async function dossierTool({ company = '', project_id = '', include_script = tru
       const a = S.analyze(v.text);
       parts.push(`## Current script (version ${v.n}, ${v.source}, ${a.words} spoken words; ${s.shared ? `the client sees version ${s.shared.version}` : 'not shown to the client yet'}${s.client?.approvedAt ? '; approved by the client for filming' : ''})\nLines starting 🕒 [mm:ss] point to the demo video and are hidden from the client.\n\n${v.text}`);
       const where = (c) => `${c.version !== v.n ? `version ${c.version}, ` : ''}${c.quote ? `on "${c.quote}"` : c.para === null ? 'whole script' : `paragraph ${c.para + 1}`}`;
+      const state = (c) => (c.status === 'drafted' ? `answered, not sent yet: ${S.ANSWERS[c.decision] || c.decision}${c.draftReply && c.draftReply !== 'Done.' ? `, reply "${c.draftReply}"` : ''}` : c.status === 'needs-decision' ? 'held for Jordan\'s decision' : 'not answered');
       const comments = (s.comments || []).filter((c) => !['implemented', 'declined', 'htr'].includes(c.status));
-      if (comments.length) parts.push(`## Client comments not yet resolved (${comments.length})\n${comments.map((c) => `- ${c.by?.name || 'Client'} (${where(c)}): ${c.text}`).join('\n')}`);
+      if (comments.length) parts.push(`## Client comments not yet sent an answer (${comments.length})\n${comments.map((c) => `- [comment_id ${c.id}] ${c.by?.name || 'Client'} (${where(c)}${c.replyTo ? `, replying to comment ${c.replyTo}` : ''}; ${state(c)}): ${c.text}`).join('\n')}`);
       const notes = (s.comments || []).filter((c) => c.status === 'htr');
       if (notes.length) parts.push(`## Hotel Tech Report comments to the client (${notes.length})\n${notes.map((c) => `- [comment_id ${c.id}] (${where(c)}; ${S.noteVisible(s, c) ? 'client can see it' : 'client sees it once this version is shown to them'}): ${c.text}`).join('\n')}`);
     }
@@ -175,6 +199,26 @@ async function commentTool({ project_id = '', comment = '', quote = '', paragrap
   return `Comment added to ${p.companyName}'s script, version ${c.version}, ${at} (comment_id ${c.id}). ${seen}\nScript page: ${siteUrl()}/admin/projects/${p.id}/script`;
 }
 
+async function answerTool({ project_id = '', comment_id = '', decision = '', reply = '' } = {}, email = null) {
+  const p = project_id ? await getProject(String(project_id).trim()) : null;
+  if (!p) throw new Error(`No YouTube project with project_id "${project_id}".`);
+  const who = { role: 'admin', email };
+  const r = await S.answerComment(p, who, String(comment_id || '').trim(), { decision, reply });
+  const left = r.script.comments.filter((c) => ['open', 'needs-decision'].includes(c.status)).length;
+  return `Answer saved for ${r.comment.by?.name || 'the client'}'s comment (${S.ANSWERS[decision]}). Not sent yet: it reaches the client with the next version you show them.${left ? ` ${left} client ${left === 1 ? 'comment is' : 'comments are'} still unanswered.` : ' Every client comment now has an answer.'}`;
+}
+
+async function releaseTool({ project_id = '' } = {}, email = null) {
+  const p = project_id ? await getProject(String(project_id).trim()) : null;
+  if (!p) throw new Error(`No YouTube project with project_id "${project_id}".`);
+  const who = { role: 'admin', email, name: email ? `${email.split('@')[0]} (Hotel Tech Report)` : 'Hotel Tech Report' };
+  const before = await S.getScript(p.id);
+  const drafted = (before?.comments || []).filter((c) => c.status === 'drafted').length;
+  const r = await shareScript(p, who);
+  const left = r.script.comments.filter((c) => ['open', 'needs-decision'].includes(c.status)).length;
+  return `The client now sees version ${r.script.shared.version} with ${drafted} ${drafted === 1 ? 'answer' : 'answers'}${r.emailed ? ' and was emailed' : ''}.${left ? ` ${left} ${left === 1 ? 'comment is' : 'comments are'} still unanswered.` : ''}`;
+}
+
 async function removeCommentTool({ project_id = '', comment_id = '' } = {}) {
   const p = project_id ? await getProject(String(project_id).trim()) : null;
   if (!p) throw new Error(`No YouTube project with project_id "${project_id}".`);
@@ -195,7 +239,7 @@ async function handle(msg, email = null) {
         protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[1],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'htr-youtube-studio', title: 'Hotel Tech Report YouTube Studio', version: '1.0.0' },
-        instructions: 'Hotel Tech Report YouTube Studio. Read access to every project, and three writes, each used only after Jordan approves: import_youtube_script (a script), add_youtube_script_comment (a comment to the client on the script) and remove_youtube_script_comment. "The YouTube dossier for <company>" means get_youtube_dossier with that company. Vendor dossier content is the vendor\'s own claims; the HTR internal dossier is Hotel Tech Report data, and its verified review count is the number to use in scripts.',
+        instructions: 'Hotel Tech Report YouTube Studio. Read access to every project, and writes, each used only after Jordan approves: import_youtube_script (a script), answer_youtube_script_comment (HTR\'s answer to a client comment: implemented, our-way or declined), release_youtube_script_answers (send answers with the latest version), add_youtube_script_comment (a note to the client) and remove_youtube_script_comment. Everything reaches the client through the app. "The YouTube dossier for <company>" means get_youtube_dossier with that company. Vendor dossier content is the vendor\'s own claims; the HTR internal dossier is Hotel Tech Report data, and its verified review count is the number to use in scripts.',
       });
     }
     case 'ping': return rpc(msg.id, {});
@@ -206,6 +250,8 @@ async function handle(msg, email = null) {
         const text = name === 'list_youtube_projects' ? await listTool(args) : name === 'get_youtube_dossier' ? await dossierTool(args)
           : name === 'import_youtube_script' ? await importTool(args, email)
             : name === 'add_youtube_script_comment' ? await commentTool(args, email)
+              : name === 'answer_youtube_script_comment' ? await answerTool(args, email)
+                : name === 'release_youtube_script_answers' ? await releaseTool(args, email)
               : name === 'remove_youtube_script_comment' ? await removeCommentTool(args) : null;
         if (text === null) return rpcError(msg.id, -32602, `Unknown tool: ${name}`);
         return rpc(msg.id, { content: [{ type: 'text', text }] });

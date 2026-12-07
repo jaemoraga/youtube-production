@@ -78,13 +78,16 @@ export async function POST(request, { params }) {
           break;
         }
         case 'unnote': script = await S.removeHtrNote(p, a.id); break;
+        // HTR's answer to one client comment (implemented / our-way / declined). It waits with the draft and is
+        // sent with the script when an admin shows it to the client.
+        case 'answer': script = (await S.answerComment(p, who, a.id, { decision: a.decision, reply: a.reply })).script; break;
         default: return Response.json({ error: 'Unknown action' }, { status: 400 });
       }
     } else {
       switch (a.type) {
         case 'comment':
           if (p.script?.window && !clientWindowOpen()) throw Object.assign(new Error('The review window for this script has closed.'), { status: 400 });
-          script = await S.addComment(p, who, { para: a.para, quote: a.quote, text: a.text, cid: a.cid }); break;
+          script = await S.addComment(p, who, { para: a.para, quote: a.quote, text: a.text, cid: a.cid, replyTo: a.replyTo || null }); break;
         case 'uncomment': script = await S.removeComment(p, who, a.id); break;
         case 'submit': {
           if (p.script?.window && !clientWindowOpen()) throw Object.assign(new Error('The review window for this script has closed.'), { status: 400 });
