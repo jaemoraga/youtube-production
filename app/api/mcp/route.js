@@ -1,13 +1,14 @@
 // The Claude connector (MCP, streamable HTTP, stateless JSON responses).
 // "Grab the YouTube dossier for TrustYou" → get_youtube_dossier { company: "TrustYou" }.
-// Scripts are written in Claude and come back through import_youtube_script, the connector's one write.
+// Scripts are written in Claude and come back through import_youtube_script. HTR's comments to the client go in
+// with add_youtube_script_comment and come out with remove_youtube_script_comment.
 // Signed-in HTR admins only (lib/oauth.js); without a token Claude is pointed to the sign-in.
 import { temporaryVideoUrl } from '@/lib/jobs.js';
 import { siteUrl } from '@/lib/alerts.js';
 import { CORS, bearer, originOf } from '@/lib/oauth.js';
 import { projectStatus } from '@/lib/project-shared.js';
 import { getProject, listProjects } from '@/lib/projects.js';
-import { importScriptVersion } from '@/lib/script-actions.js';
+import { addScriptNote, importScriptVersion } from '@/lib/script-actions.js';
 import * as S from '@/lib/script.js';
 import { STAGE } from '@/lib/stages.js';
 import { scheduleGuideRefresh } from '@/lib/guide-refresh.js';
@@ -53,6 +54,37 @@ const TOOLS = [
       required: ['project_id', 'script'],
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'add_youtube_script_comment',
+    title: 'Comment on a YouTube script',
+    description: 'Leaves a comment from Hotel Tech Report on a project\'s script, the same as an HTR admin commenting in YouTube Studio. It is attached to the latest script version: pass quote (words copied exactly from the script; the comment is pinned to the paragraph that contains them and those words are highlighted), or paragraph (the number shown in get_youtube_dossier comment lists, counting from 1, section headings included), or neither for a comment on the whole script. The client sees it beside the script once that version is the one shown to them; it is not a client request and is never picked up by Implement revisions. Write it to the client in plain text. Only call it after Jordan has approved the wording. email_client also emails the client\'s contacts the comment and a link, only when they can already see it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'The project id from get_youtube_dossier or list_youtube_projects.' },
+        comment: { type: 'string', description: 'The comment, written to the client.' },
+        quote: { type: 'string', description: 'Words copied exactly from the script that the comment is about. Optional.' },
+        paragraph: { type: 'integer', minimum: 1, description: 'The paragraph number, counting from 1 with section headings included. Optional; quote is preferred.' },
+        email_client: { type: 'boolean', description: 'Also email the client about this comment. Default false.' },
+      },
+      required: ['project_id', 'comment'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'remove_youtube_script_comment',
+    title: 'Remove a YouTube script comment',
+    description: 'Removes a comment Hotel Tech Report left on a script (never a client\'s comment). Get the comment id from get_youtube_dossier. Only when Jordan asks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'The project id.' },
+        comment_id: { type: 'string', description: 'The id of the Hotel Tech Report comment, from get_youtube_dossier.' },
+      },
+      required: ['project_id', 'comment_id'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
 ];
 
@@ -102,8 +134,11 @@ async function dossierTool({ company = '', project_id = '', include_script = tru
     else {
       const a = S.analyze(v.text);
       parts.push(`## Current script (version ${v.n}, ${v.source}, ${a.words} spoken words; ${s.shared ? `the client sees version ${s.shared.version}` : 'not shown to the client yet'}${s.client?.approvedAt ? '; approved by the client for filming' : ''})\nLines starting 🕒 [mm:ss] point to the demo video and are hidden from the client.\n\n${v.text}`);
-      const comments = (s.comments || []).filter((c) => !['implemented', 'declined'].includes(c.status));
-      if (comments.length) parts.push(`## Client comments not yet resolved (${comments.length})\n${comments.map((c) => `- ${c.by?.name || 'Client'}${c.quote ? ` on "${c.quote}"` : c.para === null ? ' (whole script)' : ` (paragraph ${c.para + 1})`}: ${c.text}`).join('\n')}`);
+      const where = (c) => `${c.version !== v.n ? `version ${c.version}, ` : ''}${c.quote ? `on "${c.quote}"` : c.para === null ? 'whole script' : `paragraph ${c.para + 1}`}`;
+      const comments = (s.comments || []).filter((c) => !['implemented', 'declined', 'htr'].includes(c.status));
+      if (comments.length) parts.push(`## Client comments not yet resolved (${comments.length})\n${comments.map((c) => `- ${c.by?.name || 'Client'} (${where(c)}): ${c.text}`).join('\n')}`);
+      const notes = (s.comments || []).filter((c) => c.status === 'htr');
+      if (notes.length) parts.push(`## Hotel Tech Report comments to the client (${notes.length})\n${notes.map((c) => `- [comment_id ${c.id}] (${where(c)}; ${S.noteVisible(s, c) ? 'client can see it' : 'client sees it once this version is shown to them'}): ${c.text}`).join('\n')}`);
     }
   }
   return parts.filter(Boolean).join('\n\n');
@@ -128,6 +163,25 @@ async function importTool({ project_id = '', script = '', show_to_client = false
   return `Imported into ${p.companyName} as version ${v.n} (${words} spoken words). ${seen}${guide}\nScript page: ${siteUrl()}/admin/projects/${p.id}/script`;
 }
 
+async function commentTool({ project_id = '', comment = '', quote = '', paragraph = null, email_client = false } = {}, email = null) {
+  const p = project_id ? await getProject(String(project_id).trim()) : null;
+  if (!p) throw new Error(`No YouTube project with project_id "${project_id}". Use list_youtube_projects to find it.`);
+  const who = { role: 'admin', email, name: email ? `${email.split('@')[0]} (Hotel Tech Report)` : 'Hotel Tech Report' };
+  const para = Number.isInteger(paragraph) ? paragraph - 1 : null;
+  const r = await addScriptNote(p, who, { para, quote: String(quote || ''), text: String(comment || ''), email: !!email_client });
+  const c = r.comment;
+  const at = c.quote ? `on "${c.quote}"` : c.para === null ? 'on the whole script' : `on paragraph ${c.para + 1}`;
+  const seen = r.visible ? `The client can see it${r.emailed ? ' and was emailed' : email_client ? ' (no email: the company has no contacts)' : ''}.` : `The client sees version ${r.script.shared?.version ?? 'none yet'}, so they will see it once version ${c.version} is shown to them${email_client ? ' (no email sent)' : ''}.`;
+  return `Comment added to ${p.companyName}'s script, version ${c.version}, ${at} (comment_id ${c.id}). ${seen}\nScript page: ${siteUrl()}/admin/projects/${p.id}/script`;
+}
+
+async function removeCommentTool({ project_id = '', comment_id = '' } = {}) {
+  const p = project_id ? await getProject(String(project_id).trim()) : null;
+  if (!p) throw new Error(`No YouTube project with project_id "${project_id}".`);
+  await S.removeHtrNote(p, String(comment_id || '').trim());
+  return `Removed comment ${comment_id} from ${p.companyName}'s script. The client no longer sees it.`;
+}
+
 const rpc = (id, result) => ({ jsonrpc: '2.0', id, result });
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
@@ -141,7 +195,7 @@ async function handle(msg, email = null) {
         protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[1],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'htr-youtube-studio', title: 'Hotel Tech Report YouTube Studio', version: '1.0.0' },
-        instructions: 'Hotel Tech Report YouTube Studio. Read access to every project, and one write: import_youtube_script, used only after Jordan approves a script. "The YouTube dossier for <company>" means get_youtube_dossier with that company. Vendor dossier content is the vendor\'s own claims; the HTR internal dossier is Hotel Tech Report data, and its verified review count is the number to use in scripts.',
+        instructions: 'Hotel Tech Report YouTube Studio. Read access to every project, and three writes, each used only after Jordan approves: import_youtube_script (a script), add_youtube_script_comment (a comment to the client on the script) and remove_youtube_script_comment. "The YouTube dossier for <company>" means get_youtube_dossier with that company. Vendor dossier content is the vendor\'s own claims; the HTR internal dossier is Hotel Tech Report data, and its verified review count is the number to use in scripts.',
       });
     }
     case 'ping': return rpc(msg.id, {});
@@ -150,7 +204,9 @@ async function handle(msg, email = null) {
       const { name, arguments: args = {} } = msg.params || {};
       try {
         const text = name === 'list_youtube_projects' ? await listTool(args) : name === 'get_youtube_dossier' ? await dossierTool(args)
-          : name === 'import_youtube_script' ? await importTool(args, email) : null;
+          : name === 'import_youtube_script' ? await importTool(args, email)
+            : name === 'add_youtube_script_comment' ? await commentTool(args, email)
+              : name === 'remove_youtube_script_comment' ? await removeCommentTool(args) : null;
         if (text === null) return rpcError(msg.id, -32602, `Unknown tool: ${name}`);
         return rpc(msg.id, { content: [{ type: 'text', text }] });
       } catch (e) {

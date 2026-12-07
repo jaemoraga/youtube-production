@@ -30,6 +30,7 @@ const STATUS = {
   open: ['Waiting for Hotel Tech Report', 'st-submitted'], implemented: ['Updated in the script', 'st-approved'],
   declined: ['Answered', 'st-todo'], 'needs-decision': ['Needs your decision', 'st-changes'],
   drafted: ['Drafted, not sent to the client', 'st-changes'],
+  htr: ['From Hotel Tech Report', 'st-todo'],
 };
 
 const PREVIEW_MSG = 'Preview only: nothing is saved or sent.';
@@ -176,7 +177,12 @@ function AdminScript({ script, project, ai, busy, setBusy, post, say, win }) {
                   {sharedV && <span className="hint" style={{ margin: 0 }}>The client keeps seeing version {sharedV} until you show them the new one.</span>}
                 </div>
               </>
-            ) : <Paragraphs text={v.text} comments={script.comments} version={v.n} admin />}
+            ) : (
+              <Paragraphs text={v.text} comments={script.comments} version={v.n} admin noteMode sharedVersion={sharedV}
+                onComment={({ para, quote, text, email }) => run('note', { type: 'note', para, quote, text, email },
+                  (d) => (d.visible ? (d.emailed ? 'Comment added. The client can see it and was emailed.' : 'Comment added. The client can see it.') : `Comment added. The client sees it once you show them version ${v.n}.`))}
+                onRemove={(id) => window.confirm('Remove this comment? The client will no longer see it.') && run('unnote', { type: 'unnote', id }, 'Comment removed')} />
+            )}
           </section>
 
           {notes && (
@@ -342,17 +348,18 @@ async function docx(project, v, notes = null) {
 // ---------------------------------------------------------------- shared pieces
 function Thread({ c, admin, onRemove }) {
   const [label, cls] = STATUS[c.status] || STATUS.open;
+  const htr = c.status === 'htr';
   return (
-    <div className="msg script-comment">
+    <div className={`msg script-comment${htr ? ' from-htr' : ''}`}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <span className="small"><b>{c.by?.name || 'Client'}</b>{admin && c.by?.email ? <span className="muted"> ({c.by.email})</span> : null} <span className="muted">· <When at={c.at} /></span></span>
+        <span className="small"><b>{htr ? 'Hotel Tech Report' : c.by?.name || 'Client'}</b>{admin && c.by?.email ? <span className="muted"> ({c.by.email})</span> : null} <span className="muted">· <When at={c.at} /></span></span>
         <span className={`pill ${cls}`}>{!admin && c.status === 'open' ? 'Saved' : label}</span>
       </div>
       {c.quote && <blockquote>{c.quote}</blockquote>}
       <div className="msg-text">{c.text}</div>
       {admin && c.status === 'drafted' && c.draftReply && <div className="msg"><div className="small muted">Draft reply, not sent</div><div className="msg-text">{c.draftReply}</div></div>}
       {c.reply && <div className="msg from-htr"><div className="small"><b>Hotel Tech Report</b>{c.replyAt ? <span className="muted"> · <When at={c.replyAt} /></span> : null}</div><div className="msg-text">{c.reply}</div></div>}
-      {onRemove && c.status === 'open' && <button className="linkbtn" onClick={() => onRemove(c.id)}>Remove</button>}
+      {onRemove && (c.status === 'open' || (admin && htr)) && <button className="linkbtn" onClick={(e) => { e.stopPropagation(); onRemove(c.id); }}>Remove</button>}
     </div>
   );
 }
@@ -360,12 +367,14 @@ function Thread({ c, admin, onRemove }) {
 // The script on the left, its comments in a stream on the right (like Google Docs). Commented text is
 // highlighted with a number; the same number heads the comment on the right. Clicking either side
 // brings the other into view. Adding a comment happens in the right column, so the script never moves.
-function Paragraphs({ text, comments, version, admin, onComment, onRemove, locked, draftKey = null }) {
+// noteMode: the admin's own comments (from Hotel Tech Report), with the option to email the client.
+function Paragraphs({ text, comments, version, admin, onComment, onRemove, locked, draftKey = null, noteMode = false, sharedVersion = null }) {
   const [at, setAtState] = useState(null);
   const [draft, setDraftState] = useState('');
   const [quote, setQuoteState] = useState('');
   const [active, setActive] = useState(null);
   const [pick, setPick] = useState(null); // a text selection waiting for "Comment": { para, quote, top }
+  const [emailClient, setEmailClient] = useState(false);
   const docRef = useRef(null);
   const railRef = useRef(null);
   // A half-written comment is kept in this browser, so a reload or a closed tab does not lose it.
@@ -465,14 +474,17 @@ function Paragraphs({ text, comments, version, admin, onComment, onRemove, locke
           <div className="rail-new card pad">
             <div className="small muted">New comment on paragraph {at + 1}</div>
             <blockquote>{quote || (paras[at] || '').slice(0, 140) + ((paras[at] || '').length > 140 ? '…' : '')}</blockquote>
-            <textarea rows={3} placeholder="What should change here, and why?" value={draft} onChange={(e) => setDraft(e.target.value)} />
+            <textarea rows={3} placeholder={noteMode ? 'Your comment for the client' : 'What should change here, and why?'} value={draft} onChange={(e) => setDraft(e.target.value)} />
+            {noteMode && (sharedVersion === version
+              ? <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '4px 0' }}><input type="checkbox" checked={emailClient} onChange={(e) => setEmailClient(e.target.checked)} /> Also email the client about it</label>
+              : <div className="hint" style={{ margin: '4px 0' }}>{sharedVersion ? `The client sees version ${sharedVersion}. They will see this comment when you show them version ${version}.` : 'The client will see this comment when you show them the script.'}</div>)}
             <div className="row">
-              <button className="btn primary" disabled={!draft.trim()} onClick={async () => { if (await onComment({ para: at, quote, text: draft })) setAt(null); }}>Add comment</button>
+              <button className="btn primary" disabled={!draft.trim()} onClick={async () => { if (await onComment({ para: at, quote, text: draft, email: noteMode && sharedVersion === version && emailClient })) { setAt(null); setEmailClient(false); } }}>Add comment</button>
               <button className="linkbtn" onClick={() => setAt(null)}>Cancel</button>
             </div>
           </div>
         )}
-        {!list.length && at === null && <p className="muted small" style={{ margin: '4px 2px' }}>{canComment ? 'Highlight any text in the script and click Comment, or hover a paragraph and click + Comment.' : 'No comments on this version.'}</p>}
+        {!list.length && at === null && <p className="muted small" style={{ margin: '4px 2px' }}>{canComment ? (noteMode ? 'To leave the client a comment, highlight any text and click Comment, or hover a paragraph and click +.' : 'Highlight any text in the script and click Comment, or hover a paragraph and click + Comment.') : 'No comments on this version.'}</p>}
         {list.map((c) => (
           <div key={c.id} data-cid={c.id} className={`doc-card${active === c.id ? ' on' : ''}`} onClick={() => focusText(c)}>
             <span className="doc-badge">{num[c.id]}</span>

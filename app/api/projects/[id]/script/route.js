@@ -4,7 +4,7 @@ import { adminAlert, siteUrl } from '@/lib/alerts.js';
 import { whoFromSession } from '@/lib/notify.js';
 import { syncScriptStamps } from '@/lib/production.js';
 import { getProject } from '@/lib/projects.js';
-import { importScriptVersion, shareScript, stampScript } from '@/lib/script-actions.js';
+import { addScriptNote, importScriptVersion, shareScript, stampScript } from '@/lib/script-actions.js';
 import { stageOf, windowOpen } from '@/lib/stages.js';
 import * as S from '@/lib/script.js';
 import { scheduleGuideRefresh } from '@/lib/guide-refresh.js';
@@ -71,6 +71,13 @@ export async function POST(request, { params }) {
         // Both wait with the draft; the client hears nothing until the editor approves and sends revisions.
         case 'reply': script = await S.replyToComment(p, who, a.id, a.text); break;
         case 'compromise': script = await S.applyCompromise(p, who, a.id, { text: a.text, reply: a.reply }); break;
+        // HTR's own comments on the script. The client sees them once the version they are on is shown to them.
+        case 'note': {
+          const r = await addScriptNote(p, who, { para: Number.isInteger(a.para) ? a.para : null, quote: a.quote, text: a.text, cid: a.cid, email: !!a.email });
+          script = r.script; extra = { visible: r.visible, emailed: r.emailed };
+          break;
+        }
+        case 'unnote': script = await S.removeHtrNote(p, a.id); break;
         default: return Response.json({ error: 'Unknown action' }, { status: 400 });
       }
     } else {
