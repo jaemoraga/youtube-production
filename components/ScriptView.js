@@ -27,9 +27,18 @@ function When({ at }) {
   return <span suppressHydrationWarning>{t}</span>;
 }
 const STATUS = {
-  open: ['Waiting for Hotel Tech Report', 'st-submitted'], implemented: ['Updated in the script', 'st-approved'],
-  declined: ['Answered', 'st-todo'], 'needs-decision': ['Needs your decision', 'st-changes'],
+  open: ['Waiting for Hotel Tech Report', 'st-submitted'], implemented: ['✓ Implemented', 'st-approved'],
+  declined: ['Not implemented', 'st-todo'], 'needs-decision': ['Needs your decision', 'st-changes'],
   drafted: ['Drafted, not sent to the client', 'st-changes'],
+  htr: ['From Hotel Tech Report', 'st-todo'],
+};
+
+// How HTR handled a comment, as the client reads it.
+const ANSWER_LABEL = { implemented: '✓ Implemented', 'our-way': '✓ Implemented a different way', declined: 'Not implemented' };
+const ANSWER_HELP = {
+  implemented: 'Done as asked. The reply is optional; "Done." is sent if you leave it empty.',
+  'our-way': 'Worked in, but not exactly as asked. Explain kindly why you did it this way.',
+  declined: 'Left as it is. Explain kindly why.',
 };
 
 const PREVIEW_MSG = 'Preview only: nothing is saved or sent.';
@@ -140,14 +149,15 @@ function AdminScript({ script, project, ai, busy, setBusy, post, say, win }) {
                 <div>
                   <div className="step-title">Client feedback</div>
                   <div className="muted small">
-                    {open.length ? `${open.length} new ${open.length === 1 ? 'comment' : 'comments'}${script.client?.submittedAt ? ', sent for review' : ', not sent yet (the client is still commenting)'}.` : 'No new comments.'}
-                    {drafted.length ? ` ${drafted.length} worked into version ${v.n}, waiting for your review.` : ''}
+                    {open.length ? `${open.length} ${open.length === 1 ? 'comment needs' : 'comments need'} an answer${script.client?.submittedAt ? ' (sent for review)' : ' (the client may still be commenting)'}.` : 'Every comment has an answer.'}
+                    {drafted.length ? ` ${drafted.length} answered, sent to the client with the script when you approve it.` : ''}
                     {held.length ? ` ${held.length} waiting on your decision.` : ''}
                   </div>
                 </div>
                 {open.length > 0 && <button className="btn primary" disabled={!!busy} onClick={() => run('revise', { type: 'revise' }, (d) => `Done. ${d.implemented} drafted, ${d.held} held for you. Nothing was sent.`)}>{busy === 'revise' ? 'Working through comments…' : 'Implement revisions'}</button>}
               </div>
-              {open.length > 0 && <p className="hint">Straightforward requests are worked into a new draft with a reply written for each. Anything that touches the editorial side is held for your decision. You are emailed when it is done, and nothing goes to the client until you approve it.</p>}
+              {open.length > 0 && <p className="hint">Answer each comment below: implemented, implemented a different way, or not implemented, with a friendly reply where it needs one. Or click Implement revisions to have the straightforward ones worked in and answered for you. Answers go to the client together with the script, beside each comment, when you approve and send.</p>}
+              {open.map((c) => <Drafted key={c.id} c={c} busy={busy} run={run} />)}
               {drafted.map((c) => <Drafted key={c.id} c={c} busy={busy} run={run} />)}
               {held.map((c) => <Decision key={c.id} c={c} busy={busy} run={run} />)}
             </section>
@@ -176,7 +186,12 @@ function AdminScript({ script, project, ai, busy, setBusy, post, say, win }) {
                   {sharedV && <span className="hint" style={{ margin: 0 }}>The client keeps seeing version {sharedV} until you show them the new one.</span>}
                 </div>
               </>
-            ) : <Paragraphs text={v.text} comments={script.comments} version={v.n} admin />}
+            ) : (
+              <Paragraphs text={v.text} comments={script.comments} version={v.n} admin noteMode sharedVersion={sharedV}
+                onComment={({ para, quote, text, email }) => run('note', { type: 'note', para, quote, text, email },
+                  (d) => (d.visible ? (d.emailed ? 'Comment added. The client can see it and was emailed.' : 'Comment added. The client can see it.') : `Comment added. The client sees it once you show them version ${v.n}.`))}
+                onRemove={(id) => window.confirm('Remove this comment? The client will no longer see it.') && run('unnote', { type: 'unnote', id }, 'Comment removed')} />
+            )}
           </section>
 
           {notes && (
@@ -194,20 +209,34 @@ function AdminScript({ script, project, ai, busy, setBusy, post, say, win }) {
   );
 }
 
+// One client comment and HTR's answer to it: implemented, implemented a different way, or not implemented.
+// For an unanswered comment it is the answer form; for an answered one it shows the answer, which can still be
+// changed until it is sent with the script.
 function Drafted({ c, busy, run }) {
-  const [reply, setReply] = useState(c.draftReply || '');
+  const answered = c.status === 'drafted';
+  const [decision, setDecision] = useState(answered ? (c.decision === 'our-way' || c.decision === 'declined' ? c.decision : 'implemented') : '');
+  const [reply, setReply] = useState(answered && c.draftReply !== 'Done.' ? c.draftReply || '' : '');
+  const changed = !answered || decision !== (c.decision || 'implemented') || reply.trim() !== (c.draftReply === 'Done.' ? '' : c.draftReply || '');
+  const needsReply = decision && decision !== 'implemented';
   return (
     <div className="decision">
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <span><b>{c.by?.name || 'Client'}</b>{c.by?.email ? <span className="muted small"> ({c.by.email})</span> : null}</span>
-        <span className="pill st-approved">{c.decision === 'declined' ? 'Answered, script unchanged' : c.decision === 'our-way' ? 'Worked in our way' : 'Worked into the draft'}</span>
+        <span><b>{c.by?.name || 'Client'}</b>{c.by?.email ? <span className="muted small"> ({c.by.email})</span> : null} <span className="muted small">· version {c.version}{c.replyTo ? ' · a reply to our answer' : ''}</span></span>
+        <span className={`pill ${answered ? 'st-approved' : 'st-submitted'}`}>{answered ? `${ANSWER_LABEL[c.decision] || 'Answered'} · not sent yet` : 'Needs an answer'}</span>
       </div>
       {(c.quote || c.paraText) && <blockquote>{c.quote || c.paraText}</blockquote>}
       <div className="msg-text">{c.text}</div>
       {c.change && <div className="decision-rec" style={{ background: 'var(--ok-soft)' }}><b>What changed.</b> {c.change}</div>}
-      <label className="small muted">Reply the client will get when you approve</label>
-      <textarea value={reply} onChange={(e) => setReply(e.target.value)} rows={2} />
-      {reply.trim() !== (c.draftReply || '') && <button className="btn" disabled={!!busy || !reply.trim()} onClick={() => run(`draft-${c.id}`, { type: 'draft-reply', id: c.id, text: reply }, 'Reply saved')}>Save reply</button>}
+      <div className="row" style={{ margin: '8px 0 4px', gap: 14 }}>
+        {Object.entries(ANSWER_LABEL).map(([k, label]) => (
+          <label key={k} className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input type="radio" name={`answer-${c.id}`} checked={decision === k} onChange={() => setDecision(k)} /> {label.replace('✓ ', '')}
+          </label>
+        ))}
+      </div>
+      {decision && <div className="hint" style={{ margin: '0 0 4px' }}>{ANSWER_HELP[decision]}</div>}
+      {decision && <textarea value={reply} onChange={(e) => setReply(e.target.value)} rows={needsReply ? 3 : 1} placeholder={needsReply ? 'Your reply to the client' : 'Done.'} />}
+      {decision && changed && <button className="btn" disabled={!!busy || (needsReply && !reply.trim())} onClick={() => run(`answer-${c.id}`, { type: 'answer', id: c.id, decision, reply }, 'Answer saved. It goes to the client with the script when you approve it.')}>{answered ? 'Save answer' : 'Save answer'}</button>}
     </div>
   );
 }
@@ -340,19 +369,34 @@ async function docx(project, v, notes = null) {
 }
 
 // ---------------------------------------------------------------- shared pieces
-function Thread({ c, admin, onRemove }) {
-  const [label, cls] = STATUS[c.status] || STATUS.open;
+function Thread({ c, admin, onRemove, replies = [], onReply = null }) {
+  const [base, cls] = STATUS[c.status] || STATUS.open;
+  const label = c.status === 'implemented' && c.decision === 'our-way' ? ANSWER_LABEL['our-way'] : base;
+  const htr = c.status === 'htr';
+  const [writing, setWriting] = useState(null);
   return (
-    <div className="msg script-comment">
+    <div className={`msg script-comment${htr ? ' from-htr' : ''}`}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <span className="small"><b>{c.by?.name || 'Client'}</b>{admin && c.by?.email ? <span className="muted"> ({c.by.email})</span> : null} <span className="muted">· <When at={c.at} /></span></span>
+        <span className="small"><b>{htr ? 'Hotel Tech Report' : c.by?.name || 'Client'}</b>{admin && c.by?.email ? <span className="muted"> ({c.by.email})</span> : null} <span className="muted">· <When at={c.at} /></span></span>
         <span className={`pill ${cls}`}>{!admin && c.status === 'open' ? 'Saved' : label}</span>
       </div>
       {c.quote && <blockquote>{c.quote}</blockquote>}
       <div className="msg-text">{c.text}</div>
       {admin && c.status === 'drafted' && c.draftReply && <div className="msg"><div className="small muted">Draft reply, not sent</div><div className="msg-text">{c.draftReply}</div></div>}
+      {c.fromVersion && <div className="small muted">Comment on version {c.fromVersion}, answered in this version</div>}
       {c.reply && <div className="msg from-htr"><div className="small"><b>Hotel Tech Report</b>{c.replyAt ? <span className="muted"> · <When at={c.replyAt} /></span> : null}</div><div className="msg-text">{c.reply}</div></div>}
-      {onRemove && c.status === 'open' && <button className="linkbtn" onClick={() => onRemove(c.id)}>Remove</button>}
+      {replies.map((r) => <div key={r.id} style={{ marginLeft: 12 }}><Thread c={r} admin={admin} onRemove={onRemove} /></div>)}
+      {onRemove && (c.status === 'open' || (admin && htr)) && <button className="linkbtn" onClick={(e) => { e.stopPropagation(); onRemove(c.id); }}>Remove</button>}
+      {onReply && (c.reply || htr) && writing === null && <button className="linkbtn" onClick={(e) => { e.stopPropagation(); setWriting(''); }}>Reply</button>}
+      {onReply && writing !== null && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <textarea rows={2} value={writing} placeholder="Your reply" onChange={(e) => setWriting(e.target.value)} />
+          <div className="row">
+            <button className="btn primary" disabled={!writing.trim()} onClick={async () => { if (await onReply(c, writing)) setWriting(null); }}>Send reply</button>
+            <button className="linkbtn" onClick={() => setWriting(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -360,12 +404,14 @@ function Thread({ c, admin, onRemove }) {
 // The script on the left, its comments in a stream on the right (like Google Docs). Commented text is
 // highlighted with a number; the same number heads the comment on the right. Clicking either side
 // brings the other into view. Adding a comment happens in the right column, so the script never moves.
-function Paragraphs({ text, comments, version, admin, onComment, onRemove, locked, draftKey = null }) {
+// noteMode: the admin's own comments (from Hotel Tech Report), with the option to email the client.
+function Paragraphs({ text, comments, version, admin, onComment, onRemove, onReply = null, locked, draftKey = null, noteMode = false, sharedVersion = null }) {
   const [at, setAtState] = useState(null);
   const [draft, setDraftState] = useState('');
   const [quote, setQuoteState] = useState('');
   const [active, setActive] = useState(null);
   const [pick, setPick] = useState(null); // a text selection waiting for "Comment": { para, quote, top }
+  const [emailClient, setEmailClient] = useState(false);
   const docRef = useRef(null);
   const railRef = useRef(null);
   // A half-written comment is kept in this browser, so a reload or a closed tab does not lose it.
@@ -382,7 +428,11 @@ function Paragraphs({ text, comments, version, admin, onComment, onRemove, locke
   const paras = paragraphsOf(text);
   const canComment = !!onComment && !locked;
   // This version's comments, numbered in script order (comments on the whole script last).
-  const list = comments.filter((c) => c.version === version)
+  // Comments from an earlier version that were answered in this one sit beside the text they were about.
+  // Replies to our answers are threaded under the comment they answer, not listed on their own.
+  const placed = comments.map((c) => (c.version !== version && c.carried?.version === version ? { ...c, para: c.carried.para, quote: c.carried.quote, fromVersion: c.version } : c));
+  const repliesTo = (id) => comments.filter((r) => r.replyTo === id).sort((x, y) => String(x.at).localeCompare(String(y.at)));
+  const list = placed.filter((c) => (c.version === version || c.fromVersion) && !c.replyTo)
     .sort((x, y) => (x.para ?? 1e9) - (y.para ?? 1e9) || String(x.at).localeCompare(String(y.at)));
   const num = Object.fromEntries(list.map((c, i) => [c.id, i + 1]));
 
@@ -465,20 +515,25 @@ function Paragraphs({ text, comments, version, admin, onComment, onRemove, locke
           <div className="rail-new card pad">
             <div className="small muted">New comment on paragraph {at + 1}</div>
             <blockquote>{quote || (paras[at] || '').slice(0, 140) + ((paras[at] || '').length > 140 ? '…' : '')}</blockquote>
-            <textarea rows={3} placeholder="What should change here, and why?" value={draft} onChange={(e) => setDraft(e.target.value)} />
+            <textarea rows={3} placeholder={noteMode ? 'Your comment for the client' : 'What should change here, and why?'} value={draft} onChange={(e) => setDraft(e.target.value)} />
+            {noteMode && (sharedVersion === version
+              ? <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '4px 0' }}><input type="checkbox" checked={emailClient} onChange={(e) => setEmailClient(e.target.checked)} /> Also email the client about it</label>
+              : <div className="hint" style={{ margin: '4px 0' }}>{sharedVersion ? `The client sees version ${sharedVersion}. They will see this comment when you show them version ${version}.` : 'The client will see this comment when you show them the script.'}</div>)}
             <div className="row">
-              <button className="btn primary" disabled={!draft.trim()} onClick={async () => { if (await onComment({ para: at, quote, text: draft })) setAt(null); }}>Add comment</button>
+              <button className="btn primary" disabled={!draft.trim()} onClick={async () => { if (await onComment({ para: at, quote, text: draft, email: noteMode && sharedVersion === version && emailClient })) { setAt(null); setEmailClient(false); } }}>Add comment</button>
               <button className="linkbtn" onClick={() => setAt(null)}>Cancel</button>
             </div>
           </div>
         )}
-        {!list.length && at === null && <p className="muted small" style={{ margin: '4px 2px' }}>{canComment ? 'Highlight any text in the script and click Comment, or hover a paragraph and click + Comment.' : 'No comments on this version.'}</p>}
+        {!list.length && at === null && <p className="muted small" style={{ margin: '4px 2px' }}>{canComment ? (noteMode ? 'To leave the client a comment, highlight any text and click Comment, or hover a paragraph and click +.' : 'Highlight any text in the script and click Comment, or hover a paragraph and click + Comment.') : 'No comments on this version.'}</p>}
         {list.map((c) => (
           <div key={c.id} data-cid={c.id} className={`doc-card${active === c.id ? ' on' : ''}`} onClick={() => focusText(c)}>
             <span className="doc-badge">{num[c.id]}</span>
             <div style={{ flex: 1, minWidth: 0 }}>
-              {c.para === null && <div className="small muted">On the whole script</div>}
-              <Thread c={c} admin={admin} onRemove={onRemove} />
+              {c.para === null && (c.fromVersion && c.paraText
+                ? <><div className="small muted">About this passage in version {c.fromVersion}, since rewritten:</div><blockquote className="script-old">{c.paraText}</blockquote></>
+                : <div className="small muted">On the whole script</div>)}
+              <Thread c={c} admin={admin} onRemove={onRemove} replies={repliesTo(c.id)} onReply={locked ? null : onReply} />
             </div>
           </div>
         ))}
@@ -488,12 +543,12 @@ function Paragraphs({ text, comments, version, admin, onComment, onRemove, locke
 }
 
 function Earlier({ comments, version, admin }) {
-  const old = comments.filter((c) => c.version !== version);
+  const old = comments.filter((c) => c.version !== version && c.carried?.version !== version && !c.replyTo);
   if (!old.length) return null;
   return (
     <details className="card pad script-how" open={!admin}>
       <summary>Feedback on earlier versions <span className="muted">· {old.length}</span></summary>
-      {old.map((c) => <div key={c.id}>{!c.quote && c.paraText && <blockquote className="script-old">{c.paraText}</blockquote>}<Thread c={c} admin={admin} /></div>)}
+      {old.map((c) => <div key={c.id}>{!c.quote && c.paraText && <blockquote className="script-old">{c.paraText}</blockquote>}<Thread c={c} admin={admin} replies={comments.filter((r) => r.replyTo === c.id)} /></div>)}
     </details>
   );
 }
@@ -602,7 +657,8 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
       ) : (
       <section className="card pad">
         <Paragraphs text={script.text} comments={script.comments} version={script.version} locked={locked}
-          onComment={addComment} onRemove={(id) => post({ type: 'uncomment', id })} draftKey={`${KEY}-draft`} />
+          onComment={addComment} onRemove={(id) => post({ type: 'uncomment', id })} draftKey={`${KEY}-draft`}
+          onReply={(c, text) => addComment({ para: null, text, replyTo: c.id })} />
       </section>
       )}
       {!locked && (
