@@ -29,7 +29,7 @@ export default async function ClientScriptPreview({ params }) {
           <span className="linkbtn" aria-disabled="true">Sign out</span>
         </header>
         <a className="linkbtn" href={`/admin/projects/${p.id}/preview`} style={{ marginLeft: -6 }}>← {p.name}</a>
-        <ScriptView projectId={p.id} role="client" preview initial={script} project={{ product: script?.product || p.companyName, lockedAt: p.script?.lockedAt || null }} window={p.script?.window ? { deadline: p.script.window.deadline, closedAt: p.script.window.closedAt } : null} />
+        <ScriptView projectId={p.id} role="client" preview initial={script} project={{ product: script?.product || p.companyName, lockedAt: p.script?.lockedAt || null }} window={p.script?.window ? { deadline: p.script.window.deadline, closedAt: p.script.window.closedAt, final: !!p.script.window.final } : null} />
       </div>
     </>
   );

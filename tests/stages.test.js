@@ -143,3 +143,41 @@ test('the clock sends reminders, closes expired windows, and the audit trail rec
   assert.equal(s.emails.at(-1).status, 'opened');
   assert.equal(s.emails[0].status, 'sent');
 });
+
+test('final round: revisions back to the client open 24 hours; with nothing outstanding it locks itself', async () => {
+  const S = await import('../lib/script.js');
+  const SCRIPT = ['[HOOK AND INTRO]', 'Hook line. '.repeat(40), '[CASE STUDY]', 'Case study line. '.repeat(40)].join('\n\n');
+  const make = async (name) => {
+    let p = await createProject('acme', name, admin);
+    for (const item of ['dossier', 'assets', 'video']) ({ project: p } = await applyAction(p, admin, { type: 'external', item }));
+    ({ project: p } = await applyAction(p, admin, { type: 'script.stamp', event: 'draft' }));
+    ({ project: p } = await applyAction(p, admin, { type: 'script.stamp', event: 'released' }));
+    await S.importScript(p, SCRIPT, admin);
+    await S.share(p, admin);
+    ({ project: p } = await applyAction(p, admin, { type: 'script.stamp', event: 'final' }));
+    return p;
+  };
+  let p = await make('Final round, quiet');
+  const w = p.script.window;
+  assert.equal(w.final, true);
+  assert.equal(Date.parse(w.deadline) - Date.parse(w.openedAt), DAY);
+  assert.equal(stageOf(p), 'script-client');
+  assert.equal(dueReminder('script', w, Date.parse(w.openedAt) + 0.5 * DAY), null);
+  assert.equal(dueReminder('script', w, Date.parse(w.openedAt) + 0.8 * DAY), 0.25, 'a last call with about 6 hours left');
+  const again = await applyAction(p, admin, { type: 'script.stamp', event: 'final' });
+  assert.equal(again.project.script.window.openedAt, w.openedAt, 'the final round opens once');
+
+  let q = await make('Final round, with a last comment');
+  await S.addComment(q, client, { para: 1, text: 'One last tweak please.' });
+
+  sent.length = 0;
+  await tick(Date.parse(w.openedAt) + 1.1 * DAY);
+  p = await getProject(p.id);
+  assert.ok(p.script.lockedAt, 'nothing outstanding: locked for filming');
+  assert.equal(p.script.lockedBy, 'clock');
+  assert.equal(stageOf(p), 'shooting');
+  assert.ok(sent.some((m) => /Script locked for filming/.test(m.subject) && /24-hour final review/.test(m.text)));
+  q = await getProject(q.id);
+  assert.equal(q.script.lockedAt, undefined, 'a last comment keeps it open for HTR to work in');
+  assert.equal(stageOf(q), 'script-revisions');
+});

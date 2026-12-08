@@ -3,7 +3,7 @@ import ProjectView from '@/components/ProjectView.js';
 import { Brand } from '@/components/ui.js';
 import { htrStatus } from '@/lib/htr.js';
 import { syncJob } from '@/lib/jobs.js';
-import { syncScriptStamps } from '@/lib/production.js';
+import { syncScriptStamps, settleFinal } from '@/lib/production.js';
 import { forRole, getProject, videoParts } from '@/lib/projects.js';
 import { getScript } from '@/lib/script.js';
 import { requirePage } from '@/lib/session.js';
@@ -18,6 +18,7 @@ export default async function AdminProject({ params }) {
   await requirePage('admin');
   const { id } = await params;
   let p = await getProject(id);
+  if (p) await settleFinal(p);   // a 24-hour final round that ran out locks the script
   if (!p) notFound();
 
   // One entry per video file (a demo can come in several parts).
