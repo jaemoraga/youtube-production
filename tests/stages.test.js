@@ -181,3 +181,30 @@ test('final round: revisions back to the client open 24 hours; with nothing outs
   assert.equal(q.script.lockedAt, undefined, 'a last comment keeps it open for HTR to work in');
   assert.equal(stageOf(q), 'script-revisions');
 });
+
+test('send final draft now: a newer version goes out and a fresh 24 hours replaces the running window', async () => {
+  const S = await import('../lib/script.js');
+  const { startFinalRound } = await import('../lib/script-actions.js');
+  const SCRIPT = ['[HOOK AND INTRO]', 'Hook line. '.repeat(40), '[CASE STUDY]', 'Case study line. '.repeat(40)].join('\n\n');
+  let p = await createProject('acme', 'Send final now', admin);
+  for (const item of ['dossier', 'assets', 'video']) ({ project: p } = await applyAction(p, admin, { type: 'external', item }));
+  ({ project: p } = await applyAction(p, admin, { type: 'script.stamp', event: 'draft' }));
+  ({ project: p } = await applyAction(p, admin, { type: 'script.stamp', event: 'released' }));
+  await S.importScript(p, SCRIPT, admin);
+  await S.share(p, admin);
+  const seven = p.script.window;
+  await S.pasteVersion(p, SCRIPT.replace('Case study', 'Updated case study'), admin);
+  sent.length = 0;
+  await startFinalRound(p, admin);
+  p = await getProject(p.id);
+  assert.equal(p.script.window.final, true);
+  assert.notEqual(p.script.window.deadline, seven.deadline, 'the 7-day window is replaced');
+  assert.equal((await S.getScript(p.id)).shared.version, 2, 'the client now sees the new version');
+  assert.ok(sent.some((m) => /Final script review, 24 hours/.test(m.subject) && /final version/.test(m.text)));
+  const first = p.script.window.openedAt;
+  await new Promise((r) => setTimeout(r, 5));
+  await startFinalRound(p, admin);
+  p = await getProject(p.id);
+  assert.notEqual(p.script.window.openedAt, first, 'sending again restarts the 24 hours');
+  assert.equal(dueReminder('script', p.script.window, Date.parse(p.script.window.openedAt) + 0.1 * DAY), null, 'no reminder from the old window');
+});

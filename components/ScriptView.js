@@ -129,9 +129,9 @@ function AdminScript({ script, project, ai, busy, setBusy, post, say, win }) {
             </div>
             <div className="row">
               {(!sharedV || sharedV < v.n || drafted.length > 0) && <button className="btn ok" disabled={!!busy} onClick={() => run('share', { type: 'share' }, sharedV && !drafted.length ? 'Shown to the client.' : 'Shared. The client was emailed.')}>{drafted.length ? 'Approve and send revisions to client' : sharedV ? `Show version ${v.n} to the client` : 'Approve and show to client'}</button>}
-              {sharedV === v.n && !drafted.length && !win?.final && !script.client?.approvedAt && (
-                <button className="btn" disabled={!!busy} title="The client gets 24 hours to approve or leave final changes. With nothing outstanding when it runs out, the script locks for filming."
-                  onClick={() => window.confirm('Start the 24-hour final round? The client is emailed that they have 24 hours to approve the script or leave final changes, and it locks for filming after that.') && run('final', { type: 'final-round' }, 'Final round started. The client was emailed and has 24 hours.')}>Start 24-hour final round</button>
+              {sharedV && !script.client?.approvedAt && (
+                <button className="btn" disabled={!!busy} title="Shows the client the latest version now (with any drafted replies) and gives them a fresh 24 hours to approve or leave final changes. It replaces the running window and its scheduled reminders. With nothing outstanding when it runs out, the script locks for filming."
+                  onClick={() => window.confirm(`Send version ${v.n} to the client as the final draft now? They are emailed once and get a fresh 24 hours to approve or leave final changes${win?.final ? ' (this replaces the 24 hours already running)' : ''}. After that the script locks for filming.`) && run('final', { type: 'final-round' }, 'Final draft sent. The client was emailed and has 24 hours.')}>{win?.final ? 'Send final draft now (restart 24 hours)' : 'Send final draft now (24 hours)'}</button>
               )}
               {sharedV && !script.client?.approvedAt && <button className="linkbtn" disabled={!!busy} onClick={() => run('unshare', { type: 'unshare' }, 'Hidden from the client')}>Hide from client</button>}
               {sharedV && win && <ShotClock window={win} label={win.final ? 'approve or leave final changes (then it locks)' : 'send edit requests'} compact />}
