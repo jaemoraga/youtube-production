@@ -306,3 +306,23 @@ test('the zip writer makes a file that standard tools can open', async () => {
   const out = execFileSync('python3', ['-c', 'import zipfile,sys;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print("|".join(z.namelist()));print(z.read("A/pack.md").decode())', `${dir}/t.zip`]).toString();
   assert.equal(out, 'A/pack.md|A/img.bin|A/pack (2).md\n# Café pack\n');
 });
+
+test('a plain reply: answered by hand on a new comment, script untouched, sent only on approve', async () => {
+  const p = { ...project, id: 'pl41nr3p' };
+  await S.importScript(p, SCRIPT_V1, admin);
+  await S.share(p, admin);
+  await S.addComment(p, client, { para: 2, quote: 'one place', text: 'Please rename the property.' });
+  await S.addComment(p, client, { para: null, text: 'Can the close point to our website?' });
+  const [c1, c2] = (await S.getScript(p.id)).comments;
+  let s = await S.replyToComment(p, admin, c1.id, 'Done. Renamed throughout.', { decision: 'implemented' });
+  s = await S.replyToComment(p, admin, c2.id, 'That close is our standard template, so we kept it.');
+  assert.equal(s.versions.length, 1, 'replying never touches the script');
+  assert.deepEqual(s.comments.map((c) => [c.status, c.decision, c.manual]), [['drafted', 'implemented', true], ['drafted', 'declined', true]]);
+  assert.deepEqual(S.forClient(s).comments.map((c) => [c.status, c.reply]), [['open', null], ['open', null]], 'nothing reaches the client yet');
+  assert.equal(S.unresolvedClientComments(s).length, 0, 'answered comments no longer block an import');
+  await assert.rejects(S.replyToComment(p, admin, c1.id, 'again'), /already been answered/);
+  await S.pasteVersion(p, SCRIPT_V1.replace('Pricing starts', 'Pricing now starts'), admin);
+  const out = await S.share(p, admin);
+  assert.equal(out.released, 2);
+  assert.deepEqual(S.forClient(out.script).comments.map((c) => [c.status, c.reply]), [['implemented', 'Done. Renamed throughout.'], ['declined', 'That close is our standard template, so we kept it.']]);
+});

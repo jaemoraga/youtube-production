@@ -147,7 +147,8 @@ function AdminScript({ script, project, ai, busy, setBusy, post, say, win }) {
                 </div>
                 {open.length > 0 && <button className="btn primary" disabled={!!busy} onClick={() => run('revise', { type: 'revise' }, (d) => `Done. ${d.implemented} drafted, ${d.held} held for you. Nothing was sent.`)}>{busy === 'revise' ? 'Working through comments…' : 'Implement revisions'}</button>}
               </div>
-              {open.length > 0 && <p className="hint">Straightforward requests are worked into a new draft with a reply written for each. Anything that touches the editorial side is held for your decision. You are emailed when it is done, and nothing goes to the client until you approve it.</p>}
+              {open.length > 0 && <p className="hint">Reply to each comment yourself below: your reply waits here until you approve, and the script is only changed by your own edit or import. Or click Implement revisions to have the AI editor rewrite the script and draft the replies for you; anything editorial is held for your decision. Either way, nothing goes to the client until you approve it.</p>}
+              {open.map((c) => <PlainReply key={c.id} c={c} busy={busy} run={run} />)}
               {drafted.map((c) => <Drafted key={c.id} c={c} busy={busy} run={run} />)}
               {held.map((c) => <Decision key={c.id} c={c} busy={busy} run={run} />)}
             </section>
@@ -200,7 +201,7 @@ function Drafted({ c, busy, run }) {
     <div className="decision">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span><b>{c.by?.name || 'Client'}</b>{c.by?.email ? <span className="muted small"> ({c.by.email})</span> : null}</span>
-        <span className="pill st-approved">{c.decision === 'declined' ? 'Answered, script unchanged' : c.decision === 'our-way' ? 'Worked in our way' : 'Worked into the draft'}</span>
+        <span className="pill st-approved">{c.manual ? (c.decision === 'implemented' ? 'Your reply · updated in the script' : 'Your reply · script unchanged') : c.decision === 'declined' ? 'Answered, script unchanged' : c.decision === 'our-way' ? 'Worked in our way' : 'Worked into the draft'}</span>
       </div>
       {(c.quote || c.paraText) && <blockquote>{c.quote || c.paraText}</blockquote>}
       <div className="msg-text">{c.text}</div>
@@ -208,6 +209,32 @@ function Drafted({ c, busy, run }) {
       <label className="small muted">Reply the client will get when you approve</label>
       <textarea value={reply} onChange={(e) => setReply(e.target.value)} rows={2} />
       {reply.trim() !== (c.draftReply || '') && <button className="btn" disabled={!!busy || !reply.trim()} onClick={() => run(`draft-${c.id}`, { type: 'draft-reply', id: c.id, text: reply }, 'Reply saved')}>Save reply</button>}
+    </div>
+  );
+}
+
+// A plain reply to a new client comment. Nothing is rewritten: the reply is saved as a draft and goes out
+// with the next "Approve and send". The label only says how it reads to the client; changing the script is
+// done by Edit or Import.
+function PlainReply({ c, busy, run }) {
+  const [reply, setReply] = useState('');
+  const save = (decision) => run(`plain-${c.id}`, { type: 'reply', id: c.id, text: reply, decision },
+    'Reply saved. Nothing was sent and the script was not changed.');
+  return (
+    <div className="decision">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <span><b>{c.by?.name || 'Client'}</b>{c.by?.email ? <span className="muted small"> ({c.by.email})</span> : null}{c.at ? <span className="muted small"> · <When at={c.at} /></span> : null}</span>
+        <span className="pill st-submitted">New comment</span>
+      </div>
+      {(c.quote || c.paraText) && <blockquote>{c.quote || c.paraText}</blockquote>}
+      {c.para === null && !c.quote && <div className="small muted">On the whole script</div>}
+      <div className="msg-text">{c.text}</div>
+      <label className="small muted">Your reply (sent only when you approve and send)</label>
+      <textarea value={reply} onChange={(e) => setReply(e.target.value)} rows={3} placeholder="e.g. Done. Updated to River North Hotel Chicago throughout." />
+      <div className="row">
+        <button className="btn primary" disabled={!!busy || !reply.trim()} onClick={() => save('implemented')}>Reply: updated in the script</button>
+        <button className="btn" disabled={!!busy || !reply.trim()} onClick={() => save('declined')}>Reply: script unchanged</button>
+      </div>
     </div>
   );
 }
