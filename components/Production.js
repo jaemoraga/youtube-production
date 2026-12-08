@@ -58,7 +58,7 @@ export function ClientProduction({ p, act, preview }) {
       </header>
       {(st === 'v1-client' || st === 'v2-client') && (
         <div className="step-body">
-          <ShotClock window={active.window} label={CLIENT_WORD[active.key]} />
+          <ShotClock window={active.window} label={active.key === 'script' && active.window?.final ? 'approve the script or leave final changes' : CLIENT_WORD[active.key]} />
           <p className="small" style={{ margin: '12px 0' }}>Leave all your feedback as comments on the video. When everything is in, tell us here so the editor can start.</p>
           <div className="row">
             <a className="btn primary" href={preview ? undefined : p[round].url} target="_blank" rel="noreferrer">Open the {round === 'v1' ? 'first' : 'final'} cut</a>
@@ -128,7 +128,7 @@ function WindowRow({ p, keyName, act, admin }) {
   const closed = windowClosed(w);
   return (
     <div style={{ marginTop: 8 }}>
-      <ShotClock window={w} label={CLIENT_WORD[keyName]} compact />
+      <ShotClock window={w} label={keyName === 'script' && w?.final ? 'approve or leave final changes (then it locks)' : CLIENT_WORD[keyName]} compact />
       {!closed && <div className="muted small" style={{ marginTop: 4 }}>Reminders sent: {Object.keys(w.reminders || {}).map(Number).sort((a, b) => b - a).map((t) => (t === 0.5 ? '12h' : `${t}d`)).join(', ') || 'none'}. Opened {when(w.openedAt)}.</div>}
       {closed && w.closedAt && <div className="muted small" style={{ marginTop: 4 }}>Closed {when(w.closedAt)} by {w.closedBy === 'client' ? 'the client' : w.closedBy === 'clock' ? 'the clock' : 'Hotel Tech Report'}.</div>}
       {admin && !closed && <button className="linkbtn" style={{ marginTop: 6 }} onClick={() => window.confirm(`Close the ${WINDOW_LABEL[keyName]} window now? The client can no longer comment and the next step opens.`) && act({ type: 'window.close', window: keyName }, 'Window closed')}>Close the window now</button>}

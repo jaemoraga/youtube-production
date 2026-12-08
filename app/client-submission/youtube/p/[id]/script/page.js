@@ -5,6 +5,7 @@ import { getProject } from '@/lib/projects.js';
 import { recordVisit } from '@/lib/notifications.js';
 import { forClient, getScript } from '@/lib/script.js';
 import { requirePage } from '@/lib/session.js';
+import { settleFinal } from '@/lib/production.js';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Your script · Hotel Tech Report' };
@@ -13,6 +14,7 @@ export default async function ClientScript({ params }) {
   const { id } = await params;
   const s = await requirePage('client', `/client-submission/youtube/p/${id}/script`);
   const p = await getProject(id);
+  if (p) await settleFinal(p);   // a 24-hour final round that ran out locks the script
   if (!p || p.company !== s.c) notFound();
   const script = forClient(await getScript(p.id));
   await recordVisit(p.id, { email: s.e, page: 'script page' }).catch(() => null);
@@ -20,7 +22,7 @@ export default async function ClientScript({ params }) {
     <div className="wrap doc-wide">
       <TopBar label={p.companyName} home="/client-submission/youtube" />
       <a className="linkbtn" href={`/client-submission/youtube/p/${p.id}`} style={{ marginLeft: -6 }}>← {p.name}</a>
-      <ScriptView projectId={p.id} role="client" initial={script} project={{ product: script?.product || p.companyName, lockedAt: p.script?.lockedAt || null }} window={p.script?.window ? { deadline: p.script.window.deadline, closedAt: p.script.window.closedAt } : null} />
+      <ScriptView projectId={p.id} role="client" initial={script} project={{ product: script?.product || p.companyName, lockedAt: p.script?.lockedAt || null }} window={p.script?.window ? { deadline: p.script.window.deadline, closedAt: p.script.window.closedAt, final: !!p.script.window.final } : null} />
     </div>
   );
 }

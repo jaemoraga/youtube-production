@@ -129,8 +129,12 @@ function AdminScript({ script, project, ai, busy, setBusy, post, say, win }) {
             </div>
             <div className="row">
               {(!sharedV || sharedV < v.n || drafted.length > 0) && <button className="btn ok" disabled={!!busy} onClick={() => run('share', { type: 'share' }, sharedV && !drafted.length ? 'Shown to the client.' : 'Shared. The client was emailed.')}>{drafted.length ? 'Approve and send revisions to client' : sharedV ? `Show version ${v.n} to the client` : 'Approve and show to client'}</button>}
+              {sharedV === v.n && !drafted.length && !win?.final && !script.client?.approvedAt && (
+                <button className="btn" disabled={!!busy} title="The client gets 24 hours to approve or leave final changes. With nothing outstanding when it runs out, the script locks for filming."
+                  onClick={() => window.confirm('Start the 24-hour final round? The client is emailed that they have 24 hours to approve the script or leave final changes, and it locks for filming after that.') && run('final', { type: 'final-round' }, 'Final round started. The client was emailed and has 24 hours.')}>Start 24-hour final round</button>
+              )}
               {sharedV && !script.client?.approvedAt && <button className="linkbtn" disabled={!!busy} onClick={() => run('unshare', { type: 'unshare' }, 'Hidden from the client')}>Hide from client</button>}
-              {sharedV && win && <ShotClock window={win} label="send edit requests" compact />}
+              {sharedV && win && <ShotClock window={win} label={win.final ? 'approve or leave final changes (then it locks)' : 'send edit requests'} compact />}
             </div>
           </section>
 
@@ -592,7 +596,7 @@ function ClientScript({ script, setScript, projectId, url, project, busy, setBus
                 : closed ? 'The review window for this script has closed. We are moving ahead with the script as it stands.'
                 : <>Read it through. To suggest a change, highlight the words and click Comment, or hover a paragraph and click + Comment. Your comments appear on the right and save as you go, and anyone on your team can add theirs{win?.deadline ? <> until <When at={win.deadline} /></> : ''}. Everything saved by then comes to us automatically. If your team finishes early, click We&apos;re finished; if the script is good to film, approve it.</>}
       </p>
-      {!locked && win && <ShotClock window={win} label="add your script edit requests" />}
+      {!locked && win && <ShotClock window={win} label={win.final ? 'approve the script or leave final changes before it locks for filming' : 'add your script edit requests'} />}
       {!locked && (
         <section className="card pad script-share on">
           <div className="muted small">

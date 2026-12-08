@@ -2,9 +2,9 @@
 // show the client (admin), client comments and approval (client), and Implement revisions (admin).
 import { adminAlert, siteUrl } from '@/lib/alerts.js';
 import { whoFromSession } from '@/lib/notify.js';
-import { syncScriptStamps } from '@/lib/production.js';
+import { settleFinal, syncScriptStamps } from '@/lib/production.js';
 import { getProject } from '@/lib/projects.js';
-import { importScriptVersion, shareScript, stampScript } from '@/lib/script-actions.js';
+import { importScriptVersion, shareScript, stampScript, startFinalRound } from '@/lib/script-actions.js';
 import { stageOf, windowOpen } from '@/lib/stages.js';
 import * as S from '@/lib/script.js';
 import { scheduleGuideRefresh } from '@/lib/guide-refresh.js';
@@ -29,9 +29,11 @@ const view = (s, script) => (s.r === 'admin'
 export async function GET(request, { params }) {
   const { s, p, denied } = await load(request, params);
   if (denied) return denied;
+  // A final round that ran out locks here too, so nobody sees an open script the clock has not reached yet.
+  await settleFinal(p);
   const script = await S.getScript(p.id);
   if (s.r === 'admin') await syncScriptStamps(p, script, await whoFromSession(s)).catch(() => null);
-  return Response.json({ ...view(s, script), window: p.script?.window ? { deadline: p.script.window.deadline, closedAt: p.script.window.closedAt } : null });
+  return Response.json({ ...view(s, script), window: p.script?.window ? { deadline: p.script.window.deadline, closedAt: p.script.window.closedAt, final: !!p.script.window.final } : null });
 }
 
 export async function POST(request, { params }) {
@@ -55,6 +57,8 @@ export async function POST(request, { params }) {
         case 'paste': script = (await importScriptVersion(p, who, { text: a.text, share: !!a.share, override: !!a.override })).script; break;
         case 'edit': script = await S.saveEdit(p, a.text, who); break;
         case 'share': script = await shareNow(); break;
+        // The 24-hour final round, started by hand: the client accepts or asks for final changes, then it locks.
+        case 'final-round': script = await startFinalRound(p, who); break;
         case 'draft-reply': script = await S.editDraftReply(p, a.id, a.text); break;
         case 'unshare': script = await S.unshare(p); await stamp('hidden'); break;
         // Revisions are in: the script is final for filming. Moves the project to Shooting and tells the client.
@@ -97,7 +101,7 @@ export async function POST(request, { params }) {
       }
     }
     scheduleGuideRefresh(p, who);   // a locked script that just changed (or just got locked) gets a fresh editing guide
-    return Response.json({ ...view(s, script), ...extra, window: p.script?.window ? { deadline: p.script.window.deadline, closedAt: p.script.window.closedAt } : null, stage: stageOf(p) });
+    return Response.json({ ...view(s, script), ...extra, window: p.script?.window ? { deadline: p.script.window.deadline, closedAt: p.script.window.closedAt, final: !!p.script.window.final } : null, stage: stageOf(p) });
   } catch (e) {
     return Response.json({ error: e.message, ...(e.code ? { code: e.code, comments: e.comments } : {}) }, { status: e.status || 500 });
   }
