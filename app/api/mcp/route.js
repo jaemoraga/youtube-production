@@ -54,6 +54,22 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
+  {
+    name: 'reply_to_client_comment',
+    title: 'Reply to a client script comment',
+    description: 'Saves Hotel Tech Report\'s reply to one client comment on a YouTube script, as a draft. It never changes the script and never sends anything: the reply reaches the client only when Jordan clicks "Approve and send revisions to client" on the script page. Get comment ids from get_youtube_dossier. Only call it with reply text Jordan has approved. updated_in_script says how the reply is labelled for the client: true for "updated in the script" (make that change yourself with import_youtube_script), false for answered with the script unchanged.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'The project id from get_youtube_dossier or list_youtube_projects.' },
+        comment_id: { type: 'string', description: 'The comment id from the dossier\'s client comments list.' },
+        reply: { type: 'string', description: 'The reply the client will read.' },
+        updated_in_script: { type: 'boolean', description: 'True if the request is (or will be) made in the script; false if the script stays as it is. Default false.' },
+      },
+      required: ['project_id', 'comment_id', 'reply'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
 ];
 
 const norm = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '');
@@ -103,7 +119,7 @@ async function dossierTool({ company = '', project_id = '', include_script = tru
       const a = S.analyze(v.text);
       parts.push(`## Current script (version ${v.n}, ${v.source}, ${a.words} spoken words; ${s.shared ? `the client sees version ${s.shared.version}` : 'not shown to the client yet'}${s.client?.approvedAt ? '; approved by the client for filming' : ''})\nLines starting 🕒 [mm:ss] point to the demo video and are hidden from the client.\n\n${v.text}`);
       const comments = (s.comments || []).filter((c) => !['implemented', 'declined'].includes(c.status));
-      if (comments.length) parts.push(`## Client comments not yet resolved (${comments.length})\n${comments.map((c) => `- ${c.by?.name || 'Client'}${c.quote ? ` on "${c.quote}"` : c.para === null ? ' (whole script)' : ` (paragraph ${c.para + 1})`}: ${c.text}`).join('\n')}`);
+      if (comments.length) parts.push(`## Client comments not yet resolved (${comments.length})\n${comments.map((c) => `- [comment_id ${c.id}${c.status === 'drafted' ? ', reply drafted, not sent' : ''}] ${c.by?.name || 'Client'}${c.quote ? ` on "${c.quote}"` : c.para === null ? ' (whole script)' : ` (paragraph ${c.para + 1})`}: ${c.text}`).join('\n')}`);
     }
   }
   return parts.filter(Boolean).join('\n\n');
@@ -128,6 +144,16 @@ async function importTool({ project_id = '', script = '', show_to_client = false
   return `Imported into ${p.companyName} as version ${v.n} (${words} spoken words). ${seen}${guide}\nScript page: ${siteUrl()}/admin/projects/${p.id}/script`;
 }
 
+async function replyTool({ project_id = '', comment_id = '', reply = '', updated_in_script = false } = {}, email = null) {
+  const p = project_id ? await getProject(String(project_id).trim()) : null;
+  if (!p) throw new Error(`No YouTube project with project_id "${project_id}". Use list_youtube_projects to find it.`);
+  const who = { role: 'admin', email, name: email ? `${email.split('@')[0]} (Hotel Tech Report)` : 'Hotel Tech Report' };
+  const s = await S.replyToComment(p, who, String(comment_id).trim(), reply, { decision: updated_in_script ? 'implemented' : 'declined' });
+  const waiting = s.comments.filter((c) => c.status === 'drafted').length;
+  const left = s.comments.filter((c) => ['open', 'needs-decision'].includes(c.status)).length;
+  return `Reply saved as a draft (${updated_in_script ? 'updated in the script' : 'script unchanged'}). Nothing was sent. ${waiting} ${waiting === 1 ? 'reply is' : 'replies are'} waiting for Jordan to approve and send; ${left} ${left === 1 ? 'comment has' : 'comments have'} no reply yet.\nScript page: ${siteUrl()}/admin/projects/${p.id}/script`;
+}
+
 const rpc = (id, result) => ({ jsonrpc: '2.0', id, result });
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
@@ -141,7 +167,7 @@ async function handle(msg, email = null) {
         protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[1],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'htr-youtube-studio', title: 'Hotel Tech Report YouTube Studio', version: '1.0.0' },
-        instructions: 'Hotel Tech Report YouTube Studio. Read access to every project, and one write: import_youtube_script, used only after Jordan approves a script. "The YouTube dossier for <company>" means get_youtube_dossier with that company. Vendor dossier content is the vendor\'s own claims; the HTR internal dossier is Hotel Tech Report data, and its verified review count is the number to use in scripts.',
+        instructions: 'Hotel Tech Report YouTube Studio. Read access to every project, and two writes, each used only after Jordan approves: import_youtube_script, and reply_to_client_comment, which drafts a reply that waits for Jordan to send. "The YouTube dossier for <company>" means get_youtube_dossier with that company. Vendor dossier content is the vendor\'s own claims; the HTR internal dossier is Hotel Tech Report data, and its verified review count is the number to use in scripts.',
       });
     }
     case 'ping': return rpc(msg.id, {});
@@ -150,7 +176,8 @@ async function handle(msg, email = null) {
       const { name, arguments: args = {} } = msg.params || {};
       try {
         const text = name === 'list_youtube_projects' ? await listTool(args) : name === 'get_youtube_dossier' ? await dossierTool(args)
-          : name === 'import_youtube_script' ? await importTool(args, email) : null;
+          : name === 'import_youtube_script' ? await importTool(args, email)
+            : name === 'reply_to_client_comment' ? await replyTool(args, email) : null;
         if (text === null) return rpcError(msg.id, -32602, `Unknown tool: ${name}`);
         return rpc(msg.id, { content: [{ type: 'text', text }] });
       } catch (e) {
