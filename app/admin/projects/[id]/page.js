@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import ProjectView from '@/components/ProjectView.js';
+import TalentAdmin from '@/components/TalentAdmin.js';
 import { Brand } from '@/components/ui.js';
 import { htrStatus } from '@/lib/htr.js';
 import { syncJob } from '@/lib/jobs.js';
@@ -56,8 +57,9 @@ export default async function AdminProject({ params }) {
 
   return (
     <div className="wrap">
-      <header className="top"><Brand /><div className="row"><a className="linkbtn" href={`/admin/projects/${p.id}/preview`}>Client view</a><a className="linkbtn" href={`/editor/p/${p.id}`}>Editor view</a><a className="linkbtn" href="/admin">All projects</a></div></header>
+      <header className="top"><Brand /><div className="row"><a className="linkbtn" href={`/admin/projects/${p.id}/preview`}>Client view</a><a className="linkbtn" href={`/editor/p/${p.id}`}>Editor view</a><a className="linkbtn" href="#actress-view">Actress view</a><a className="linkbtn" href="/admin">All projects</a></div></header>
       <ProjectView initial={forRole(p, 'admin')} role="admin" htr={await htrStatus()} jobs={videos} people={people} script={script} youtube={company?.youtube || ''} />
+      <TalentAdmin projectId={p.id} />
     </div>
   );
 }

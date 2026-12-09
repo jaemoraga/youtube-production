@@ -503,3 +503,37 @@ mark.doc-hl.on { background: #ffd84d; }
 .team-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .team-list input[type=email], .modal input[type=email] { width: 100%; }
 .title-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+
+/* ---------- actress view (/read/<token>) and its admin card ---------- */
+.talent { --talent-size: 21px; }
+.talent-status { padding: 10px 12px; border-radius: 9px; font-size: 14px; margin: 0 0 16px; }
+.talent-status.ok { background: var(--ok-soft); color: var(--ok); font-weight: 600; }
+.talent-status.warn { background: var(--warn-soft); }
+.talent-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 0; margin-bottom: 16px; background: var(--bg); border-bottom: 1px solid var(--border); }
+.talent-spacer { flex: 1; }
+.talent-check { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.talent-sizes { display: inline-flex; gap: 2px; }
+.talent-sizes .btn { padding: 4px 9px; min-width: 32px; justify-content: center; }
+.talent-sizes .btn.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.talent-guide { margin-bottom: 28px; }
+.talent-guide dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 6px 0 0; }
+.talent-guide dt { font-weight: 600; }
+.talent-guide dd { margin: 0; }
+.talent-script { font-size: var(--talent-size); line-height: 1.6; }
+.talent-script p { margin: 0 0 1em; }
+.talent-title { font-size: 14px; color: var(--muted); margin-bottom: 18px; }
+.talent-section { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 1.8em 0 .7em; padding-top: 10px; border-top: 1px solid var(--border); }
+.talent-cue { font-size: 13px; color: var(--muted); font-style: italic; margin: 1.2em 0 .3em; }
+.talent-term { text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--accent); text-underline-offset: 4px; }
+.talent-say { color: var(--accent); font-size: .78em; font-weight: 600; }
+.talent-rows { display: grid; gap: 6px; }
+.talent-row { display: grid; grid-template-columns: 1.1fr 1.1fr 1.4fr 28px; gap: 6px; align-items: center; }
+.talent-row.head span { padding-left: 2px; }
+.talent-row input { padding: 6px 9px; font-size: 14px; }
+.talent-rows > .linkbtn { justify-self: start; }
+@media (max-width: 640px) { .talent-row { grid-template-columns: 1fr 1fr 28px; } .talent-row > :nth-child(3) { display: none; } }
+@media print {
+  .talent-noprint, .talent-bar, .toast { display: none !important; }
+  .talent-guide { box-shadow: none; border: 1px solid #ccc; }
+  .talent-script { font-size: 15pt; }
+}
