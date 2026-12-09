@@ -115,7 +115,7 @@ export default async function EditorProject({ params }) {
 
       <div style={{ marginTop: 16 }}>
         {guide && v
-          ? <EditingGuide guide={guide} paragraphs={scriptParagraphs(guide.scriptVersion === v.n ? v.text : script.versions[guide.scriptVersion - 1]?.text || v.text)} parts={names} company={p.companyName} stale={stale && `${stale} ${p.script?.lockedAt ? 'A new guide is being built for the locked script; reload this page in a few minutes.' : 'A new guide will be built when the script is locked for filming.'}`} approved={guide.scriptVersion === v.n && v.approved} />
+          ? <EditingGuide guide={guide} paragraphs={scriptParagraphs(guide.scriptVersion === v.n ? v.text : script.versions[guide.scriptVersion - 1]?.text || v.text)} parts={names} files={Object.fromEntries(files.map((f) => [f.name, fileUrl(f.pathname)]))} company={p.companyName} stale={stale && `${stale} ${p.script?.lockedAt ? 'A new guide is being built for the locked script; reload this page in a few minutes.' : 'A new guide will be built when the script is locked for filming.'}`} approved={guide.scriptVersion === v.n && v.approved} />
           : (
             <section className="card pad" id="editing-guide">
               <div className="step-title">Editing guide: script matched to the demo recording</div>

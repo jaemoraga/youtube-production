@@ -6,7 +6,20 @@ import { clock } from '@/lib/format.js';
 import { KIND_LABEL, guideToTxt, headingText, isHeading, lineOpening, partName, sectionOf } from '@/lib/guide-shared.js';
 import { download } from './ui.js';
 
-export default function EditingGuide({ guide, paragraphs, parts, company, stale, approved }) {
+// Brand material files the guide points a script line at, as links that open the file.
+function FileLinks({ names, files, label = 'Brand file' }) {
+  if (!names?.length) return null;
+  return (
+    <div className="guide-files">
+      <span className="guide-files-label">{label}{names.length > 1 ? 's' : ''}</span>
+      {names.map((n) => (files?.[n]
+        ? <a key={n} className="guide-file" href={files[n]} target="_blank" rel="noreferrer">{n}</a>
+        : <span key={n} className="guide-file">{n}</span>))}
+    </div>
+  );
+}
+
+export default function EditingGuide({ guide, paragraphs, parts, files = {}, company, stale, approved }) {
   const [tab, setTab] = useState('features');
   const [q, setQ] = useState('');
   const features = guide.features || [];
@@ -64,6 +77,7 @@ export default function EditingGuide({ guide, paragraphs, parts, company, stale,
         <li><span>1</span>Pick a feature from the list</li>
         <li><span>2</span>Go to that time in the demo video</li>
         <li><span>3</span>Put that footage over the script lines shown</li>
+        <li><span>4</span>Lines with no demo footage: use the brand file or note shown</li>
       </ol>
       <div className="guide-searchbar">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></svg>
@@ -140,6 +154,7 @@ export default function EditingGuide({ guide, paragraphs, parts, company, stale,
                     <a className="feature-line" key={n} href={`#s-${n}`}>
                       <span className="gd-tag">{sec.get(n) ? `${sec.get(n)} · ` : ''}line {n}</span>
                       <span>“{lineOpening(paragraphs[n - 1], 170)}”</span>
+                      {rows.get(n)?.files?.length > 0 && <span className="muted small">Also: {rows.get(n).files.join(', ')}</span>}
                     </a>
                   ))}
                 </div>
@@ -169,6 +184,7 @@ export default function EditingGuide({ guide, paragraphs, parts, company, stale,
                     </div>
                   );
                 })}
+                <FileLinks names={row?.files} files={files} />
                 {row?.note && <div className="guide-note">{row.note}</div>}
               </div>
             </div>
@@ -182,7 +198,7 @@ export default function EditingGuide({ guide, paragraphs, parts, company, stale,
           {none.map((r) => (
             <div className="guide-row kind-other" key={r.paragraph}>
               <div className="guide-script"><div className="guide-n">{sec.get(r.paragraph) ? `${sec.get(r.paragraph)} · ` : ''}line {r.paragraph}</div><p>{paragraphs[r.paragraph - 1]}</p></div>
-              <div className="guide-show"><div className="guide-kind">Use instead</div><div className="guide-what">{r.note || 'Nothing suggested.'}</div></div>
+              <div className="guide-show"><div className="guide-kind">Use instead</div><FileLinks names={r.files} files={files} /><div className="guide-what">{r.note || (r.files?.length ? '' : 'Nothing suggested.')}</div></div>
             </div>
           ))}
         </div>
