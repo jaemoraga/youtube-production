@@ -69,3 +69,21 @@ test('teleprompter text: spoken lines only, pronunciation after the first mentio
   assert.equal((said.match(/\[CHAT-lin\]/g) || []).length, 1);
   assert.ok(said.includes('— HOOK AND INTRO —'));
 });
+
+test('billing word count: spoken lines only (no title, headings, timestamps or on-screen labels)', async () => {
+  const { analyze } = await import('../lib/script.js');
+  const t = `My Product Review: A Title Line Nobody Reads
+
+[HOOK AND INTRO]
+
+One two three four five.
+
+🕒 [P1 15:01] Unified Inbox
+
+🕒 [12:28] Six seven eight.
+
+🕒 [P2 04:57]
+
+Nine (demo 01:39–03:02) ten.`;
+  assert.equal(analyze(t).words, 10);
+});
