@@ -181,3 +181,45 @@ test('final round: revisions back to the client open 24 hours; with nothing outs
   assert.equal(q.script.lockedAt, undefined, 'a last comment keeps it open for HTR to work in');
   assert.equal(stageOf(q), 'script-revisions');
 });
+
+test('final pass: locked script, items with a deadline, client answers only those, the clock closes it and says what comes out', async () => {
+  await saveCompanies([{ slug: 'fp', name: 'FP Co', token: 'f'.repeat(24), contacts: [{ email: 'c@fp.com', first: 'Fi', last: 'P' }] }]);
+  let p = await createProject('fp', null, client);
+  for (const item of ['dossier', 'assets', 'video']) ({ project: p } = await applyAction(p, admin, { type: 'external', item, note: 'x' }));
+  ({ project: p } = await applyAction(p, admin, { type: 'script.stamp', event: 'draft' }));
+  ({ project: p } = await applyAction(p, admin, { type: 'script.stamp', event: 'released' }));
+  const deadline = new Date(Date.now() + 2 * DAY).toISOString();
+  await assert.rejects(applyAction(p, admin, { type: 'confirm.open', items: [{ question: 'q' }], deadline }), /Lock the script/);
+  ({ project: p } = await applyAction(p, admin, { type: 'script.stamp', event: 'locked' }));
+  await assert.rejects(applyAction(p, admin, { type: 'confirm.open', items: [], deadline }), /at least one/);
+  await assert.rejects(applyAction(p, client, { type: 'confirm.open', items: [{ question: 'q' }], deadline }), /Not allowed/);
+  ({ project: p } = await applyAction(p, admin, { type: 'confirm.open', deadline, items: [
+    { question: 'How is the 38% calculated?', line: 'restaurant reservations rose thirty-eight percent' },
+    { question: 'Does webchat quote live rates?', line: 'it can also retrieve live rates', fallback: 'We soften the line.' },
+  ] }));
+  assert.equal(stageOf(p), 'final-pass');
+  assert.equal(p.script.confirm.items[0].fallback, 'We remove this line from the script.');
+  assert.equal(forRole(p, 'client').script.confirm.by, undefined);
+  const id = p.script.confirm.items[0].id;
+  ({ project: p } = await applyAction(p, client, { type: 'confirm.answer', id, text: 'Winter 2025/26 vs winter 2024/25' }));
+  assert.equal(p.script.confirm.items[0].answer, 'Winter 2025/26 vs winter 2024/25');
+  await assert.rejects(applyAction(p, editor, { type: 'confirm.answer', id, text: 'x' }), /Not allowed/);
+  sent.length = 0;
+  await tick(Date.parse(deadline) - 0.1 * DAY);   // 2.4 hours out: the one reminder, about the unanswered item only
+  p = await getProject(p.id);
+  assert.ok(p.script.confirm.reminded);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /live rates/); assert.doesNotMatch(sent[0].text, /38%/);
+  sent.length = 0;
+  await tick(Date.parse(deadline) + 60e3);
+  p = await getProject(p.id);
+  assert.equal(p.script.confirm.closedBy, 'clock');
+  assert.equal(stageOf(p), 'shooting');
+  const toClient = sent.find((m) => m.to.includes('c@fp.com'));
+  assert.match(toClient.subject, /Final pass closed/);
+  assert.match(toClient.text, /being worked into the script:\n\n1\. How is the 38%/);
+  assert.match(toClient.text, /line comes out of the script:\n\n1\. Does webchat/);
+  await assert.rejects(applyAction(p, client, { type: 'confirm.answer', id, text: 'late' }), /closed/);
+  ({ project: p } = await applyAction(p, admin, { type: 'confirm.resolve', id, outcome: 'kept' }));
+  assert.equal(p.script.confirm.items[0].outcome, 'kept');
+});
