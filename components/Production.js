@@ -3,7 +3,7 @@
 // client reviews, the shot clocks, and HTR's controls over them (close early, extend quietly).
 // role: 'admin' | 'client' | 'editor'. act(action, okMessage) posts to /api/projects/<id>.
 import { useEffect, useState } from 'react';
-import { STAGE, WINDOW_LABEL, activeWindow, daysLeft, stageOf, windowClosed, windowOpen } from '@/lib/stages.js';
+import { DEFAULT_FALLBACK, STAGE, WINDOW_LABEL, activeWindow, daysLeft, finalPassOpen, stageOf, windowClosed, windowOpen } from '@/lib/stages.js';
 import { when } from './ui.js';
 
 // A deadline in the reader's own time zone. Rendered only in the browser so server and client agree.
@@ -46,7 +46,8 @@ export function ClientProduction({ p, act, preview }) {
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="step-title">Your video</div>
           <div className="muted small">{
-            st === 'shooting' || st === 'script-revisions' ? 'Your script is with us. We will let you know when the first cut is ready.'
+            st === 'final-pass' ? 'Your script is locked. Before we film, we need you to confirm a few details below.'
+              : st === 'shooting' || st === 'script-revisions' ? 'Your script is with us. We will let you know when the first cut is ready.'
               : st === 'editing' ? 'Filmed. Your first cut is being edited.'
                 : st === 'v1-client' ? 'The first cut is ready. Watch it and leave every comment on the video itself.'
                   : st === 'v1-revisions' ? 'We have your first-cut feedback and are working on the next version.'
@@ -56,6 +57,7 @@ export function ClientProduction({ p, act, preview }) {
           }</div>
         </div>
       </header>
+      {p.script?.confirm && !p.footage?.url && <div className="step-body"><FinalPassClient c={p.script.confirm} act={act} preview={preview} /></div>}
       {(st === 'v1-client' || st === 'v2-client') && (
         <div className="step-body">
           <ShotClock window={active.window} label={active.key === 'script' && active.window?.final ? 'approve the script or leave final changes' : CLIENT_WORD[active.key]} />
@@ -74,7 +76,121 @@ export function ClientProduction({ p, act, preview }) {
   );
 }
 
+// The final pass, as the client sees it: what we need, the deadline, what happens without an answer.
+const OUTCOME_TEXT = { kept: 'Worked into the script.', changed: 'Worked into the script, adjusted.', removed: 'Removed from the script.' };
+function FinalPassClient({ c, act, preview }) {
+  const open = finalPassOpen(c);
+  return (
+    <div>
+      <div className="step-title" style={{ fontSize: 15 }}>Final pass</div>
+      {open ? (
+        <>
+          <p className="small" style={{ margin: '6px 0 10px' }}>The script is locked and closed to new edits or requests. We only need your answer to {c.items.length === 1 ? 'the item' : `the ${c.items.length} items`} below. <b>If we have your answer by the deadline, we work it in. If we don&apos;t, we take out the line it affects and film without it.</b></p>
+          <ShotClock window={{ deadline: c.deadline, closedAt: c.closedAt, closedBy: c.closedBy }} label="answer the final pass" />
+        </>
+      ) : <p className="small" style={{ margin: '6px 0 10px' }}>The final pass closed{c.closedAt ? <> on <Deadline at={c.closedAt} /></> : ''}. {c.items.some((x) => !x.answer) ? 'Lines without an answer come out of the script.' : 'Thank you for answering everything.'}</p>}
+      {c.items.map((x, i) => <FinalPassItem key={x.id} n={i + 1} x={x} open={open} act={act} preview={preview} />)}
+    </div>
+  );
+}
+
+function FinalPassItem({ n, x, open, act, preview }) {
+  const [text, setText] = useState(x.answer || '');
+  const [editing, setEditing] = useState(!x.answer);
+  useEffect(() => { setText(x.answer || ''); setEditing(!x.answer); }, [x.answer]);
+  return (
+    <div className="callout" style={{ marginTop: 10 }}>
+      <div><b>{n}.</b> {x.question}</div>
+      {x.line && <div className="small" style={{ marginTop: 6 }}>The line: <i>&ldquo;{x.line}&rdquo;</i></div>}
+      <div className="small muted" style={{ marginTop: 4 }}>Without an answer: {x.fallback}</div>
+      {x.answer && !editing && (
+        <div className="small" style={{ marginTop: 8 }}>
+          <b>Your answer:</b> {x.answer}
+          {open && <> <button className="linkbtn" onClick={() => setEditing(true)}>Change</button></>}
+        </div>
+      )}
+      {open && editing && (
+        <div style={{ marginTop: 8 }}>
+          <textarea rows={3} style={{ width: '100%' }} placeholder="Your answer" value={text} onChange={(e) => setText(e.target.value)} />
+          <div className="row" style={{ marginTop: 6 }}>
+            <button className="btn primary" disabled={!text.trim() || preview} onClick={async () => { if (await act({ type: 'confirm.answer', id: x.id, text: text.trim() }, 'Answer sent. Thank you.')) setEditing(false); }}>Send answer</button>
+            {x.answer && <button className="linkbtn" onClick={() => { setText(x.answer); setEditing(false); }}>Cancel</button>}
+          </div>
+        </div>
+      )}
+      {!open && !x.answer && <div className="small" style={{ marginTop: 8 }}><b>No answer by the deadline.</b> {x.fallback}</div>}
+      {x.outcome && <div className="small" style={{ marginTop: 6 }}><b>{OUTCOME_TEXT[x.outcome]}</b>{x.note ? ` ${x.note}` : ''}</div>}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- admin and editor
+// Noon tomorrow, in the browser's own time, for the datetime-local box.
+const noonTomorrow = () => { const d = new Date(Date.now() + 86400000); d.setHours(12, 0, 0, 0); const z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T12:00`; };
+
+function FinalPassAdmin({ p, act }) {
+  const c = p.script?.confirm;
+  const [items, setItems] = useState([{ question: '', line: '', fallback: DEFAULT_FALLBACK }]);
+  const [deadline, setDeadline] = useState(noonTomorrow);
+  const [open, setOpen] = useState(false);
+  const set = (i, k, v) => setItems(items.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  if (!c) {
+    return (
+      <div style={{ marginTop: 10 }}>
+        <button className="linkbtn" onClick={() => setOpen(!open)}>{open ? 'Cancel' : 'Start a final pass'}</button>
+        <span className="muted small"> The script stays locked. The client confirms a few facts by a deadline; anything unanswered comes out.</span>
+        {open && (
+          <div className="callout" style={{ marginTop: 8 }}>
+            {items.map((x, i) => (
+              <div key={i} style={{ marginBottom: 12 }}>
+                <div className="small"><b>Item {i + 1}</b>{items.length > 1 && <> <button className="linkbtn" onClick={() => setItems(items.filter((_, j) => j !== i))}>Remove</button></>}</div>
+                <textarea rows={2} style={{ width: '100%' }} placeholder="What we need from the client (e.g. the timeframe and baseline behind the 38%)" value={x.question} onChange={(e) => set(i, 'question', e.target.value)} />
+                <input type="text" style={{ width: '100%', marginTop: 4 }} placeholder="The script line at stake (quoted to the client)" value={x.line} onChange={(e) => set(i, 'line', e.target.value)} />
+                <input type="text" style={{ width: '100%', marginTop: 4 }} placeholder="What happens without an answer" value={x.fallback} onChange={(e) => set(i, 'fallback', e.target.value)} />
+              </div>
+            ))}
+            {items.length < 10 && <button className="linkbtn" onClick={() => setItems([...items, { question: '', line: '', fallback: DEFAULT_FALLBACK }])}>Add another item</button>}
+            <div className="row" style={{ marginTop: 10 }}>
+              <label className="row small" style={{ gap: 6 }}>Deadline (your time) <input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} /></label>
+            </div>
+            <div className="row" style={{ marginTop: 10 }}>
+              <button className="btn primary" disabled={!items.some((x) => x.question.trim()) || !deadline} onClick={async () => {
+                const at = new Date(deadline);
+                if (!window.confirm(`Send the final pass to the client? They are emailed now and have until ${at.toLocaleString()} to answer. They cannot leave new comments.`)) return;
+                if (await act({ type: 'confirm.open', items, deadline: at.toISOString() }, 'Final pass sent. The client has been emailed.')) setOpen(false);
+              }}>Send the final pass</button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+  const live = finalPassOpen(c);
+  return (
+    <div className="callout" style={{ marginTop: 10 }}>
+      <div className="step-title" style={{ fontSize: 15 }}>Final pass</div>
+      <ShotClock window={{ deadline: c.deadline, closedAt: c.closedAt, closedBy: c.closedBy }} label="answer the final pass" compact />
+      <div className="muted small" style={{ marginTop: 4 }}>Sent {when(c.openedAt)}.{c.reminded ? ` Reminder sent ${when(c.reminded)}.` : ' One reminder goes out 3 hours before the deadline if anything is unanswered.'}{c.closedAt ? ` Closed ${when(c.closedAt)} by ${c.closedBy === 'clock' ? 'the clock' : 'Hotel Tech Report'}.` : ''}</div>
+      {c.items.map((x, i) => (
+        <div key={x.id} style={{ marginTop: 10, borderTop: '1px solid var(--line, #eee)', paddingTop: 8 }}>
+          <div className="small"><b>{i + 1}.</b> {x.question}</div>
+          {x.line && <div className="small muted">Line: &ldquo;{x.line}&rdquo;</div>}
+          <div className="small muted">Without an answer: {x.fallback}</div>
+          <div className="small" style={{ marginTop: 4 }}>{x.answer ? <><b>Answer</b> ({when(x.answeredAt)}): {x.answer}</> : <i>No answer yet.</i>}</div>
+          <div className="row small" style={{ marginTop: 4, gap: 6 }}>
+            Done in the script:
+            {['kept', 'changed', 'removed'].map((o) => <button key={o} className={`linkbtn${x.outcome === o ? ' strong' : ''}`} style={x.outcome === o ? { fontWeight: 700 } : undefined} onClick={() => act({ type: 'confirm.resolve', id: x.id, outcome: x.outcome === o ? null : o }, 'Saved')}>{o === 'kept' ? 'Kept' : o === 'changed' ? 'Changed' : 'Removed'}</button>)}
+          </div>
+        </div>
+      ))}
+      <div className="row" style={{ marginTop: 10 }}>
+        {live && <button className="linkbtn" onClick={() => window.confirm('Close the final pass now? The client is emailed what was answered and which lines come out.') && act({ type: 'confirm.close' }, 'Final pass closed')}>Close it now</button>}
+        <button className="linkbtn" onClick={() => window.confirm('Remove this final pass? Nothing is sent to the client.') && act({ type: 'confirm.cancel' }, 'Removed')}>Remove</button>
+      </div>
+    </div>
+  );
+}
+
 function LinkForm({ label, hint, value, onSave, button = 'Save', disabled = false, confirm = null }) {
   const [url, setUrl] = useState(value || '');
   const [editing, setEditing] = useState(!value);
@@ -166,6 +282,7 @@ export function StaffProduction({ p, act, role }) {
           {p.script?.window && <WindowRow p={p} keyName="script" act={act} admin={admin} />}
           {!scriptLocked && p.script?.releasedAt && <div className="row" style={{ marginTop: 10 }}><button className="btn ok" onClick={() => window.confirm('Lock the script for filming? The client is told their requests are in and the project moves to Shooting.') && act({ type: 'script.lock' }, 'Script locked')}>Revisions implemented: lock the script</button><span className="muted small">Do this once Implement revisions is through and you have released the final version.</span></div>}
           {scriptLocked && !p.footage?.url && p.script.lockedBy !== 'client' && <button className="linkbtn" onClick={() => window.confirm('Unlock the script? The project goes back to Script revisions.') && act({ type: 'stage.reopen', what: 'lock' }, 'Unlocked')}>Unlock</button>}
+          {scriptLocked && !p.footage?.url && <FinalPassAdmin p={p} act={act} />}
         </>, stateOf(scriptLocked, o >= at('script-client')))}
 
       {row(admin ? 2 : 1, 'Raw footage', p.footage?.url ? `Attached ${when(p.footage.addedAt)}${p.footage.by?.role === 'editor' ? ' by the editor' : ''}. HTR and the editor only.` : scriptLocked ? 'Filmed? Paste the link to the raw footage (a Google Drive folder, usually).' : 'Available once the script is locked.',

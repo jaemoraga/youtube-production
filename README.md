@@ -157,7 +157,8 @@ Every project is at one of twelve stages, each naming who has the ball. The dash
 | Script draft, internal | HTR | the script is written or imported; the client cannot see it |
 | Script review, client | client | HTR approves the script for the client. **7-day window**, reminders at 5, 3 and 1 days |
 | Script revisions | HTR | the client sends edit requests, or the window closes |
-| Shooting | HTR | HTR clicks *Revisions implemented: lock the script* (or the client approved it) |
+| Final pass, client | client | optional: the script is locked, and HTR clicks *Start a final pass* to list a few facts the client must confirm by a hard deadline |
+| Shooting | HTR | HTR clicks *Revisions implemented: lock the script* (or the client approved it), or the final pass closes |
 | Editing | editor | the raw footage link is attached (HTR and editor only; the client never sees it) |
 | V1 review, client | client | a Frame.io link is pasted. **7-day window**, reminders at 5, 3 and 1 days |
 | V1 revisions | editor | the client clicks *My feedback is complete*, or the window closes |
@@ -170,6 +171,13 @@ Every project is at one of twelve stages, each naming who has the ball. The dash
 - **More time.** On the project page, *Give them more time* moves a deadline by any number of days. The client's
   shot clock shows the new date and nothing else; no "we extended" email goes out unless you tick the box, and
   then it reads like an ordinary reminder. Extensions are logged in the timeline for HTR only.
+- **Final pass.** For a locked script with a few facts still unconfirmed (a figure's timeframe, whether a feature
+  works as described). On the project page, under Script, *Start a final pass*: one item per fact, with the line at
+  stake and what happens without an answer (default: the line comes out), and a deadline. The client is emailed the
+  list with that ultimatum and answers each item on their project page; they cannot leave new comments or requests.
+  One reminder goes out 3 hours before the deadline for anything unanswered. At the deadline the clock closes it and
+  emails the client what was answered and which lines come out; HTR gets the same list as a to-do, imports the
+  updated script and marks each item Kept, Changed or Removed (the client sees that too).
 - **Close the window now** ends a round early when the client has told you by email that they are done.
 - **Audit trail.** *Notifications and visits* on each project page lists every email the app sent the client
   with what Resend reported (delivered, opened, clicked, bounced), and every client sign-in and page view the
