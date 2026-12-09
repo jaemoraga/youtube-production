@@ -171,7 +171,7 @@ test('building a guide: one AI call, times checked, stored, and flagged when the
   assert.ok(sent.includes('[00:06:00]'), 'the demo transcript carries its timestamps');
   assert.equal(g.features[0].clips[0].start, 372000, 'placed on the real word time, not the model’s 06:05');
   assert.deepEqual(g.script.find((r) => r.paragraph === 5).features, ['f1']);
-  assert.deepEqual({ ...guideStats(g), builtAt: 0 }, { builtAt: 0, scriptVersion: 1, features: 1, demo: 1, host: 1, other: 3, clips: 1, approximate: 0 });
+  assert.deepEqual({ ...guideStats(g), builtAt: 0 }, { builtAt: 0, scriptVersion: 1, features: 1, demo: 1, host: 1, other: 3, otherUncovered: 3, withFiles: 0, clips: 1, approximate: 0 });
   assert.equal((await getGuide(p.id)).scriptVersion, 1);
   assert.equal(staleReason(g, await S.getScript(p.id), p), null);
   assert.match(staleReason({ ...g, format: 1 }, await S.getScript(p.id), p), /layout has changed/, 'guides in the old layout ask to be rebuilt');
