@@ -274,7 +274,7 @@ export function StaffProduction({ p, act, role }) {
     <>
       <h2 className="section-title" style={{ marginTop: 32 }}>Production</h2>
       <p className="muted small" style={{ marginTop: -6 }}>
-        {admin ? 'The editor can do these steps from the editor view too. Links to the raw footage are never shown to the client.' : 'Paste each link here as it is ready. Pasting a Frame.io link sends it to the client and starts their feedback window; you are emailed when their feedback is in or the window closes.'}
+        {admin ? 'The editor can attach footage and submit cuts from the editor view. A cut the editor submits waits here for your approval before the client sees it. Links to the raw footage are never shown to the client.' : 'Paste each link here as it is ready. A Frame.io link goes to Hotel Tech Report first: the client only sees it, and their feedback window only starts, once we approve it. You are emailed when it is approved or sent back, and when the client\u2019s feedback is in.'}
       </p>
 
       {admin && row(1, 'Script', scriptLocked ? `Locked for filming ${when(p.script.lockedAt)}${p.script.lockedBy === 'client' ? ' (approved by the client)' : ''}.` : p.script?.releasedAt ? 'Released to the client.' : 'Not released yet. Release it from the script page.',
@@ -291,19 +291,19 @@ export function StaffProduction({ p, act, role }) {
           {admin && p.footage?.url && !p.v1?.url && <button className="linkbtn" style={{ marginTop: 6 }} onClick={() => window.confirm('Remove the raw footage link? The project goes back to Shooting.') && act({ type: 'stage.reopen', what: 'footage' }, 'Removed')}>Remove</button>}
         </>, stateOf(!!p.footage?.url, o >= at('shooting')))}
 
-      {row(admin ? 3 : 2, 'First cut (V1)', p.v1?.url ? (p.v1.doneAt ? `Client feedback complete ${when(p.v1.doneAt)}.` : windowOpen(p.v1.window) ? 'With the client for feedback.' : 'Feedback window closed.') : p.footage?.url ? 'Paste the Frame.io link to send it to the client. They get 7 days to comment on the video.' : 'Available once the footage is attached.',
+      {row(admin ? 3 : 2, 'First cut (V1)', p.v1?.url ? (p.v1.doneAt ? `Client feedback complete ${when(p.v1.doneAt)}.` : windowOpen(p.v1.window) ? 'With the client for feedback.' : 'Feedback window closed.') : p.v1?.pending ? (admin ? 'The editor submitted a cut. Watch it, then approve it or send it back.' : 'Submitted. Hotel Tech Report is reviewing it before it goes to the client.') : p.footage?.url ? (admin ? 'Paste the Frame.io link to send it to the client. They get 7 days to comment on the video.' : 'Submit the Frame.io link. Hotel Tech Report reviews it, then sends it to the client.') : 'Available once the footage is attached.',
         <>
-          <LinkForm value={p.v1?.url} hint="https://f.io/… or https://app.frame.io/…" label={p.v1?.url ? '' : 'Sending it emails the client and starts a 7-day feedback window with reminders at 5, 3 and 1 days.'} disabled={!p.footage?.url} button="Send V1 to the client" confirm={p.v1?.url ? null : 'Send the first cut to the client now? This emails them and starts their 7-day feedback window.'} onSave={(url) => act({ type: 'cut.set', round: 'v1', url }, p.v1?.url ? 'Link updated' : 'Sent. The client has been emailed.')} />
+          <CutStep p={p} round="v1" act={act} admin={admin} disabled={!p.footage?.url} days={7} reminders="5, 3 and 1 days" />
           {p.v1?.url && <WindowRow p={p} keyName="v1" act={act} admin={admin} />}
           {admin && p.v1?.url && !p.v2?.url && <button className="linkbtn" style={{ marginTop: 6 }} onClick={() => window.confirm('Remove the first cut? Its feedback window is discarded and the project goes back to Editing.') && act({ type: 'stage.reopen', what: 'v1' }, 'Removed')}>Remove</button>}
-        </>, stateOf(v1Closed, o >= at('v1-client')))}
+        </>, stateOf(v1Closed, o >= at('v1-client') || !!p.v1?.pending))}
 
-      {row(admin ? 4 : 3, 'Final cut (V2)', p.v2?.url ? (p.v2.doneAt ? `Client feedback complete ${when(p.v2.doneAt)}.` : windowOpen(p.v2.window) ? 'With the client for final feedback.' : 'Final feedback window closed.') : v1Closed ? 'V1 feedback is in. Cut V2, then paste its Frame.io link: the client gets 3 days for the last round.' : 'Available once the first-cut feedback is in.',
+      {row(admin ? 4 : 3, 'Final cut (V2)', p.v2?.url ? (p.v2.doneAt ? `Client feedback complete ${when(p.v2.doneAt)}.` : windowOpen(p.v2.window) ? 'With the client for final feedback.' : 'Final feedback window closed.') : p.v2?.pending ? (admin ? 'The editor submitted the final cut. Watch it, then approve it or send it back.' : 'Submitted. Hotel Tech Report is reviewing it before it goes to the client.') : v1Closed ? (admin ? 'V1 feedback is in. Cut V2, then paste its Frame.io link: the client gets 3 days for the last round.' : 'V1 feedback is in. Cut V2, then submit its Frame.io link. Hotel Tech Report reviews it, then sends it to the client.') : 'Available once the first-cut feedback is in.',
         <>
-          <LinkForm value={p.v2?.url} hint="https://f.io/… or https://app.frame.io/…" label={p.v2?.url ? '' : 'Sending it emails the client and starts a 3-day final window with reminders at 1 day and 12 hours.'} disabled={!v1Closed} button="Send V2 to the client" confirm={p.v2?.url ? null : 'Send the final cut to the client now? This emails them and starts their 3-day window.'} onSave={(url) => act({ type: 'cut.set', round: 'v2', url }, p.v2?.url ? 'Link updated' : 'Sent. The client has been emailed.')} />
+          <CutStep p={p} round="v2" act={act} admin={admin} disabled={!v1Closed} days={3} reminders="1 day and 12 hours" />
           {p.v2?.url && <WindowRow p={p} keyName="v2" act={act} admin={admin} />}
           {admin && p.v2?.url && !p.completedAt && <button className="linkbtn" style={{ marginTop: 6 }} onClick={() => window.confirm('Remove the final cut? Its window is discarded and the project goes back to V1 revisions.') && act({ type: 'stage.reopen', what: 'v2' }, 'Removed')}>Remove</button>}
-        </>, stateOf(!!p.v2?.doneAt || (p.v2?.window && !windowOpen(p.v2.window)), o >= at('v2-client')))}
+        </>, stateOf(!!p.v2?.doneAt || (p.v2?.window && !windowOpen(p.v2.window)), o >= at('v2-client') || !!p.v2?.pending))}
 
       {row(admin ? 5 : 4, 'Complete', p.completedAt ? `Marked complete ${when(p.completedAt)}${p.completedBy?.role === 'editor' ? ' by the editor' : ''}.` : st === 'final-revisions' ? 'Final feedback is in. Once it is implemented, mark the project complete.' : 'Available after the final feedback round.',
         <>
@@ -311,6 +311,49 @@ export function StaffProduction({ p, act, role }) {
           {p.completedAt && p.finalUrl && <a href={p.finalUrl} target="_blank" rel="noreferrer">{p.finalUrl}</a>}
           {admin && p.completedAt && <div><button className="linkbtn" style={{ marginTop: 6 }} onClick={() => window.confirm('Reopen the project? It goes back to Final revisions.') && act({ type: 'stage.reopen', what: 'complete' }, 'Reopened')}>Reopen</button></div>}
         </>, stateOf(!!p.completedAt, st === 'final-revisions'))}
+    </>
+  );
+}
+
+// One cut (V1 or V2). The editor submits a Frame.io link; it waits, unseen by the client, until HTR approves it.
+// HTR can also paste a link itself, which goes straight to the client.
+function CutStep({ p, round, act, admin, disabled, days, reminders }) {
+  const cur = p[round] || {};
+  const V = round === 'v1' ? 'V1' : 'V2';
+  const which = round === 'v1' ? 'first' : 'final';
+  const [note, setNote] = useState('');
+  const live = !!cur.url;
+  return (
+    <>
+      {cur.pending && (
+        <div className="callout" style={{ marginTop: 6 }}>
+          <b>{admin ? 'Waiting for your approval' : 'Waiting for Hotel Tech Report to approve'}:</b>{' '}
+          <a href={cur.pending.url} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all' }}>{cur.pending.url}</a>
+          <div className="muted small">Submitted {when(cur.pending.at)}. {live ? 'The client still sees the earlier link.' : 'The client cannot see it and their feedback window has not started.'}</div>
+          {admin && (
+            <>
+              <div className="row" style={{ marginTop: 8 }}>
+                <button className="btn ok" onClick={() => window.confirm(live ? `Replace the ${which} cut the client sees with this one? No new email is sent.` : `Send the ${which} cut to the client now? This emails them and starts their ${days}-day feedback window.`) && act({ type: 'cut.approve', round }, live ? 'Link replaced' : 'Sent. The client has been emailed.')}>{live ? 'Approve: replace the client\u2019s link' : `Approve and send ${V} to the client`}</button>
+              </div>
+              <div className="row" style={{ marginTop: 8 }}>
+                <input type="text" style={{ flex: 1, minWidth: 240 }} placeholder="Note for the editor (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+                <button className="btn" onClick={async () => { if (await act({ type: 'cut.return', round, note }, 'Sent back. The editor has been emailed.')) setNote(''); }}>Send back to the editor</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {!cur.pending && cur.returned && !admin && (
+        <div className="callout" style={{ marginTop: 6 }}><b>Sent back by Hotel Tech Report</b> {when(cur.returned.at)}.{cur.returned.note ? ` ${cur.returned.note}` : ''} Submit the new cut below.</div>
+      )}
+      {admin
+        ? <LinkForm value={cur.url} hint="https://f.io/… or https://app.frame.io/…" label={live ? '' : `${cur.pending ? 'Or paste a different link yourself. ' : ''}Sending it emails the client and starts a ${days}-day feedback window with reminders at ${reminders}.`} disabled={disabled} button={`Send ${V} to the client`} confirm={live ? null : `Send the ${which} cut to the client now? This emails them and starts their ${days}-day feedback window.`} onSave={(url) => act({ type: 'cut.set', round, url }, live ? 'Link updated' : 'Sent. The client has been emailed.')} />
+        : (
+          <>
+            {live && <div className="muted small" style={{ marginTop: 6 }}>With the client: <a href={cur.url} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all' }}>{cur.url}</a></div>}
+            <LinkForm key={cur.pending?.at || 'new'} value={cur.pending?.url} hint="https://f.io/… or https://app.frame.io/…" label="Hotel Tech Report reviews the cut first. The client only gets it once we approve it." disabled={disabled} button={live ? `Submit a new ${V} link for review` : `Submit ${V} for review`} onSave={(url) => act({ type: 'cut.set', round, url }, 'Submitted. Hotel Tech Report has been emailed.')} />
+          </>
+        )}
     </>
   );
 }

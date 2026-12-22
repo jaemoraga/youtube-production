@@ -82,8 +82,33 @@ test('the ladder from materials to complete, with the client never seeing the fo
   assert.equal(forRole(p, 'editor').footage.url, 'https://drive.google.com/folder');
   await assert.rejects(applyAction(p, client, { type: 'footage.set', url: 'https://x.y' }), /allowed/);
   await assert.rejects(applyAction(p, editor, { type: 'cut.set', round: 'v2', url: 'https://f.io/a' }), /first-cut/);
+  // The editor's cut waits for HTR: no window opens and the client sees nothing until an admin approves it.
+  ({ project: p } = await applyAction(p, editor, { type: 'cut.set', round: 'v1', url: 'https://f.io/rough' }));
+  assert.equal(stageOf(p), 'editing');
+  assert.equal(p.v1.pending.url, 'https://f.io/rough');
+  assert.equal(p.v1.url, undefined);
+  assert.equal(p.v1.window, undefined);
+  assert.equal(forRole(p, 'client').v1, undefined);
+  await assert.rejects(applyAction(p, editor, { type: 'cut.approve', round: 'v1' }), /allowed/);
+  ({ project: p } = await applyAction(p, admin, { type: 'cut.return', round: 'v1', note: 'Fix the intro' }));
+  assert.equal(p.v1.pending, undefined);
+  assert.equal(p.v1.returned.note, 'Fix the intro');
+  assert.equal(forRole(p, 'client').v1, undefined);
+  await assert.rejects(applyAction(p, admin, { type: 'cut.approve', round: 'v1' }), /no cut waiting/);
   ({ project: p } = await applyAction(p, editor, { type: 'cut.set', round: 'v1', url: 'https://f.io/v1' }));
+  assert.equal(stageOf(p), 'editing');
+  ({ project: p } = await applyAction(p, admin, { type: 'cut.approve', round: 'v1' }));
   assert.equal(stageOf(p), 'v1-client');
+  assert.equal(p.v1.url, 'https://f.io/v1');
+  assert.equal(p.v1.pending, undefined);
+  assert.equal(forRole(p, 'client').v1.url, 'https://f.io/v1');
+  assert.equal(forRole(p, 'client').v1.approvedBy, undefined);
+  // A new link from the editor after release also waits; the client keeps the approved one.
+  ({ project: p } = await applyAction(p, editor, { type: 'cut.set', round: 'v1', url: 'https://f.io/v1b' }));
+  assert.equal(forRole(p, 'client').v1.url, 'https://f.io/v1');
+  assert.equal(forRole(p, 'client').v1.pending, undefined);
+  ({ project: p } = await applyAction(p, admin, { type: 'cut.approve', round: 'v1' }));
+  assert.equal(p.v1.url, 'https://f.io/v1b');
   assert.equal(p.v1.window.days, 7);
   ({ project: p } = await applyAction(p, admin, { type: 'window.extend', window: 'v1', days: 2, note: 'holiday' }));
   assert.equal(p.v1.window.extensions.length, 1);
