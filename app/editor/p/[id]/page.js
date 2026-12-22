@@ -71,7 +71,7 @@ export default async function EditorProject({ params }) {
           <li><a href="#editing-guide">The editing guide</a>: each feature of the product, the time to find it in the demo, and the script lines it goes over.</li>
           {company?.youtube && <li><a href="#vendor-youtube">{p.companyName}&apos;s YouTube channel</a>: their own videos, for extra footage.</li>}
           <li><a href="#demo-transcript">The demo transcript</a>: everything said in the demo, with timestamps. It is not the script.</li>
-          <li><a href="#production">Production</a>: paste the raw footage link, then each Frame.io cut as it is ready. Pasting a cut sends it to the client.</li>
+          <li><a href="#production">Production</a>: paste the raw footage link, then submit each Frame.io cut as it is ready. Hotel Tech Report reviews a cut before the client sees it.</li>
         </ol>
       </section>
 
